@@ -1,0 +1,12 @@
+# Build output
+dist/
+obj/
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# Local scratch & raw reference images
+docs/screenshots/_tmp/
+素材/
