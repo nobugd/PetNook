@@ -21,7 +21,6 @@ namespace PetNook.Core
         ButterBear,
         Squidward,
         Capybara,
-        BuiltinTuanzi,
         ExternalPack
     }
 
@@ -76,9 +75,78 @@ namespace PetNook.Core
         }
     }
 
+    public sealed class SavedPetPlacement
+    {
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public string DockEdge { get; set; }
+    }
+
+    public static class PetShiftSchedule
+    {
+        public const int StepMinutes = 30;
+        public const int LatestStart = 1440 - StepMinutes;
+
+        public static string FormatTime(int minutes)
+        {
+            return (minutes / 60).ToString("00") + ":" + (minutes % 60).ToString("00");
+        }
+
+        public static string GetShiftSummary(AppSettings settings)
+        {
+            return "早 " + FormatTime(settings.MorningShiftStartMinutes) + " " + settings.GetPetName(PetPack.CapybaraId, "豚豚")
+                + " · 午 " + FormatTime(settings.NoonShiftStartMinutes) + " " + settings.GetPetName(PetPack.SquidwardId, "章鱼哥")
+                + " · 下午 " + FormatTime(settings.AfternoonShiftStartMinutes) + " " + settings.GetPetName(PetPack.ButterBearId, "布丁");
+        }
+
+        public static string GetScheduledPackId(DateTime localNow, AppSettings settings = null)
+        {
+            if (settings == null) settings = new AppSettings();
+            int minute = localNow.Hour * 60 + localNow.Minute;
+            if (minute < settings.MorningShiftStartMinutes || minute >= settings.AfternoonShiftStartMinutes)
+                return PetPack.ButterBearId;
+            return minute < settings.NoonShiftStartMinutes ? PetPack.CapybaraId : PetPack.SquidwardId;
+        }
+
+        // 以本班结束时间标记手动选择，跨午夜仍保留，休眠跨过整天也不会误认成同一班。
+        internal static DateTime ShiftEnd(DateTime now, AppSettings settings)
+        {
+            int minute = now.Hour * 60 + now.Minute;
+            if (minute < settings.MorningShiftStartMinutes) return now.Date.AddMinutes(settings.MorningShiftStartMinutes);
+            if (minute < settings.NoonShiftStartMinutes) return now.Date.AddMinutes(settings.NoonShiftStartMinutes);
+            if (minute < settings.AfternoonShiftStartMinutes) return now.Date.AddMinutes(settings.AfternoonShiftStartMinutes);
+            return now.Date.AddDays(1).AddMinutes(settings.MorningShiftStartMinutes);
+        }
+
+        public static string GetShiftLabel(DateTime localNow, AppSettings settings = null)
+        {
+            switch (GetScheduledPackId(localNow, settings))
+            {
+                case PetPack.CapybaraId: return "早班 · 豚豚发呆";
+                case PetPack.SquidwardId: return "午班 · 章鱼哥打工";
+                default: return "下午班 · 布丁陪伴";
+            }
+        }
+
+        public static string GetNextShiftPackId(string currentPackId)
+        {
+            if (currentPackId == PetPack.CapybaraId) return PetPack.SquidwardId;
+            if (currentPackId == PetPack.SquidwardId) return PetPack.ButterBearId;
+            return PetPack.CapybaraId;
+        }
+    }
+
     public sealed class AppSettings
     {
         public string PetName { get; set; }
+        public bool ShiftScheduleEnabled { get; set; }
+        public int MorningShiftStartMinutes { get; set; }
+        public int NoonShiftStartMinutes { get; set; }
+        public int AfternoonShiftStartMinutes { get; set; }
+        public bool SuperPartyMode { get; set; }
+        public bool PartyMode { get; set; }
+        public Dictionary<string, string> PetNames { get; set; }
+        public Dictionary<string, SavedPetPlacement> PetPlacements { get; set; }
         public double PetScale { get; set; }
         public bool AlwaysOnTop { get; set; }
         public bool WanderEnabled { get; set; }
@@ -91,6 +159,12 @@ namespace PetNook.Core
 
         public AppSettings()
         {
+            // 旧配置缺少班次字段时沿用原来的值班时间。
+            MorningShiftStartMinutes = 360;
+            NoonShiftStartMinutes = 690;
+            AfternoonShiftStartMinutes = 870;
+            PetNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            PetPlacements = new Dictionary<string, SavedPetPlacement>(StringComparer.OrdinalIgnoreCase);
             PetName = "布丁";
             PetScale = 1.0;
             AlwaysOnTop = true;
@@ -103,12 +177,31 @@ namespace PetNook.Core
             DockEdge = null;
         }
 
+        internal void NormalizeShiftTimes()
+        {
+            // 按早、午、晚依次修复，为后续每班预留半小时，先限制上界再相加以防溢出。
+            const int gap = PetShiftSchedule.StepMinutes;
+            const int last = PetShiftSchedule.LatestStart;
+            MorningShiftStartMinutes = Math.Max(0, Math.Min(last - 2 * gap, MorningShiftStartMinutes));
+            NoonShiftStartMinutes = Math.Max(MorningShiftStartMinutes + gap, Math.Min(last - gap, NoonShiftStartMinutes));
+            AfternoonShiftStartMinutes = Math.Max(NoonShiftStartMinutes + gap, Math.Min(last, AfternoonShiftStartMinutes));
+        }
+
         public void Normalize()
         {
+            if (SuperPartyMode) PartyMode = false;
+            NormalizeShiftTimes();
             PetName = SanitizeName(PetName);
             if (double.IsNaN(PetScale) || double.IsInfinity(PetScale) || PetScale < 0.8 || PetScale > 1.3)
             {
                 PetScale = 1.0;
+            }
+            // 已下架的形象不再参与旧版单宠昵称和位置的回填。
+            if (string.Equals(AssetPackId, PetPack.LegacyId, StringComparison.OrdinalIgnoreCase))
+            {
+                PetName = "布丁";
+                PetLeft = PetTop = null;
+                AssetPackId = PetPack.ButterBearId;
             }
             if (string.IsNullOrWhiteSpace(AssetPackId))
             {
@@ -116,6 +209,53 @@ namespace PetNook.Core
             }
             RenderStyle = NormalizeRenderStyle(RenderStyle);
             DockEdge = NormalizeDockEdge(DockEdge);
+
+            // JSON 反序列化会丢失比较器，逐条合并，兼容仅大小写不同的历史键。
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (PetNames != null)
+                foreach (var entry in PetNames)
+                    if (!string.IsNullOrWhiteSpace(entry.Value)) names[entry.Key] = SanitizeName(entry.Value);
+            names.Remove(PetPack.LegacyId);
+            PetNames = names;
+            SetPetName(AssetPackId, GetPetName(AssetPackId, PetName));
+
+            var positions = new Dictionary<string, SavedPetPlacement>(StringComparer.OrdinalIgnoreCase);
+            if (PetPlacements != null)
+                foreach (var entry in PetPlacements)
+                {
+                    var pos = entry.Value;
+                    if (pos == null || double.IsInfinity(pos.Left) || double.IsNaN(pos.Left)
+                        || double.IsInfinity(pos.Top) || double.IsNaN(pos.Top)) continue;
+                    pos.DockEdge = NormalizeDockEdge(pos.DockEdge);
+                    positions[entry.Key] = pos;
+                }
+            positions.Remove(PetPack.LegacyId);
+            PetPlacements = positions;
+            if (!positions.ContainsKey(AssetPackId) && PetLeft.HasValue && PetTop.HasValue)
+                positions[AssetPackId] = new SavedPetPlacement { Left = PetLeft.Value, Top = PetTop.Value, DockEdge = DockEdge };
+            SyncLegacyPosition();
+        }
+
+        public string GetPetName(string packId, string defaultName)
+        {
+            string name;
+            return PetNames.TryGetValue(packId, out name) ? name : SanitizeName(defaultName);
+        }
+
+        public void SetPetName(string packId, string rawName)
+        {
+            string name = SanitizeName(rawName);
+            PetNames[packId] = name;
+            if (string.Equals(packId, AssetPackId, StringComparison.OrdinalIgnoreCase)) PetName = name;
+        }
+
+        internal void SyncLegacyPosition()
+        {
+            SavedPetPlacement pos;
+            PetPlacements.TryGetValue(AssetPackId, out pos);
+            PetLeft = pos == null ? (double?)null : pos.Left;
+            PetTop = pos == null ? (double?)null : pos.Top;
+            DockEdge = pos == null ? null : pos.DockEdge;
         }
 
         public static string NormalizeRenderStyle(string style)
@@ -197,7 +337,7 @@ namespace PetNook.Core
         public const string ButterBearId = "butter-bear";
         public const string SquidwardId = "squidward";
         public const string CapybaraId = "capybara";
-        public const string BuiltinTuanziId = "builtin";
+        internal const string LegacyId = "builtin";
 
         public string Id { get; set; }
         public string Name { get; set; }
@@ -228,17 +368,7 @@ namespace PetNook.Core
             return string.Equals(id, ButterBearId, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(id, SquidwardId, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(id, CapybaraId, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(id, BuiltinTuanziId, StringComparison.OrdinalIgnoreCase);
-        }
-
-        public static bool IsDefaultCharacterName(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return true;
-            }
-            string trimmed = name.Trim();
-            return trimmed == "布丁" || trimmed == "奶油熊" || trimmed == "章鱼哥" || trimmed == "豚豚" || trimmed == "卡皮巴拉" || trimmed == "团子";
+                || string.Equals(id, LegacyId, StringComparison.OrdinalIgnoreCase);
         }
 
         public static PetPack CreateButterBear()
@@ -276,19 +406,6 @@ namespace PetNook.Core
             pack.Description = "情绪稳定的滑板豚：瞪大眼睛盯鼠标、头顶橘子入定、随时来个滑板豚跳。";
             pack.IsBuiltin = true;
             pack.CharacterKind = PetCharacterKind.Capybara;
-            pack.DisplayScale = 1.0;
-            return pack;
-        }
-
-        public static PetPack CreateBuiltin()
-        {
-            PetPack pack = new PetPack();
-            pack.Id = BuiltinTuanziId;
-            pack.Name = "团子 · 经典款";
-            pack.DefaultPetName = "团子";
-            pack.Description = "暖呼呼的初代糯米团子，保留经典手绘陪伴感。";
-            pack.IsBuiltin = true;
-            pack.CharacterKind = PetCharacterKind.BuiltinTuanzi;
             pack.DisplayScale = 1.0;
             return pack;
         }

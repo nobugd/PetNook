@@ -1,5 +1,6 @@
-# Build output
+# Build & release output
 dist/
+release/
 obj/
 
 # IDE

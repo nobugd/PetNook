@@ -17,18 +17,19 @@ namespace PetNook.UI
     public enum DashboardPage
     {
         Home,
-        Appearance
+        Appearance,
+        PartyAndShift
     }
 
     /// <summary>「小窝」面板：状态、互动、外观设置与实时预览。</summary>
     public sealed class DashboardWindow : Window
     {
-        private const double DesignWidth = 952;
-        private const double DesignHeight = 656;
+        private const double DesignWidth = 1000;
+        private const double DesignHeight = 728;
 
         private static readonly double[] ScaleOptions = new double[] { 0.85, 1.0, 1.18 };
         private static readonly string[] ScaleLabels = new string[] { "小巧", "标准", "大只" };
-        private static readonly string[] StyleKeys = new string[] { "puppet", "sprite", "vector" };
+        private static readonly string[] StyleKeys = PetSession.Styles;
 
         private static readonly Brush NavHoverBrush = Theme.B(228, 228, 222);
         private static readonly Brush NavPressedBrush = Theme.Divider;
@@ -74,7 +75,7 @@ namespace PetNook.UI
         private TextBlock _pageTitle;
         private TextBlock _pageSubtitle;
         private Grid _homePage;
-        private Grid _appearancePage;
+        private Grid _appearancePage, _partyPage;
 
         // 小窝页
         private TextBlock _identityName;
@@ -101,6 +102,15 @@ namespace PetNook.UI
         private ToggleSwitch _topToggle;
         private ToggleSwitch _startupToggle;
         private ToggleSwitch _wanderToggle;
+        private ToggleSwitch _shiftToggle;
+        private TextBlock _shiftSummary;
+        private readonly TextBlock[] _shiftTimes = new TextBlock[3];
+        private readonly ClickCard[] _earlier = new ClickCard[3], _later = new ClickCard[3];
+        private TextBlock _partyLabel, _superLabel, _partyCount, _styleHint, _shiftStatus;
+        private readonly ClickCard[] _modes = new ClickCard[3];
+        private readonly TextBlock[] _shiftNames = new TextBlock[3];
+        private readonly TextBlock[] _ranges = new TextBlock[3];
+        private string _editingPack;
         private SpeechBubble _previewBubble;
         private TextBlock _previewName;
         private TextBlock _previewMeta;
@@ -165,15 +175,6 @@ namespace PetNook.UI
             Grid frameContent = new Grid();
             frameContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             frameContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            frameContent.SizeChanged += delegate
-            {
-                double cw = frameContent.ActualWidth;
-                double ch = frameContent.ActualHeight;
-                if (cw > 0 && ch > 0)
-                {
-                    frameContent.Clip = new RectangleGeometry(new Rect(0, 0, cw, ch), 25, 25);
-                }
-            };
 
             frameContent.Children.Add(BuildSidebar());
             frameContent.Children.Add(BuildMain());
@@ -201,22 +202,9 @@ namespace PetNook.UI
             frame.Child = frameContent;
             designRoot.Children.Add(frame);
 
-            if (Math.Abs(_uiScale - 1.0) < 0.001)
-            {
-                // 原生 1:1 像素渲染，不套 Viewbox，彻底避免小数缩放导致的文字发虚
-                designRoot.Width = double.NaN;
-                designRoot.Height = double.NaN;
-                Content = designRoot;
-            }
-            else
-            {
-                Viewbox viewbox = new Viewbox();
-                viewbox.Stretch = Stretch.Uniform;
-                viewbox.HorizontalAlignment = HorizontalAlignment.Stretch;
-                viewbox.VerticalAlignment = VerticalAlignment.Stretch;
-                viewbox.Child = designRoot;
-                Content = viewbox;
-            }
+            // 常规工作区原生排版，小屏按可用空间缩放布局，不使用整窗位图拉伸。
+            if (_uiScale < 1) designRoot.LayoutTransform = new ScaleTransform(_uiScale, _uiScale);
+            Content = designRoot;
 
             _session.Changed += OnSessionChanged;
             _session.PacksChanged += OnPacksChanged;
@@ -238,7 +226,8 @@ namespace PetNook.UI
             _currentPage = page;
             bool home = page == DashboardPage.Home;
             _homePage.Visibility = home ? Visibility.Visible : Visibility.Collapsed;
-            _appearancePage.Visibility = home ? Visibility.Collapsed : Visibility.Visible;
+            _appearancePage.Visibility = page == DashboardPage.Appearance ? Visibility.Visible : Visibility.Collapsed;
+            _partyPage.Visibility = page == DashboardPage.PartyAndShift ? Visibility.Visible : Visibility.Collapsed;
 
             foreach (NavRef nav in _navItems)
             {
@@ -247,7 +236,8 @@ namespace PetNook.UI
                     selected ? Theme.White : Theme.Transparent,
                     selected ? Theme.White : NavHoverBrush,
                     NavPressedBrush);
-                nav.Card.Effect = selected ? Theme.Shadow(9, 2, 0.08) : null;
+                nav.Card.BorderThickness = new Thickness(selected ? 1 : 0);
+                nav.Card.BorderBrush = selected ? Theme.Line : Brushes.Transparent;
                 Brush fg = selected ? Theme.Ink : Theme.InkSoft;
                 nav.Icon.Foreground = fg;
                 nav.Label.Foreground = fg;
@@ -332,6 +322,7 @@ namespace PetNook.UI
         {
             Border sidebar = new Border();
             sidebar.Background = Theme.CanvasDeep;
+            sidebar.CornerRadius = new CornerRadius(23, 0, 0, 23);
             sidebar.BorderBrush = Theme.Divider;
             sidebar.BorderThickness = new Thickness(0, 0, 1, 0);
             sidebar.Padding = new Thickness(0);
@@ -363,7 +354,7 @@ namespace PetNook.UI
             brandText.Children.Add(Theme.Text("PetNook", 12, Theme.InkSoft, FontWeights.SemiBold));
             Grid.SetColumn(brandText, 1);
             brand.Children.Add(brandText);
-            Border version = Capsule(Theme.Text("v1.1.0", 10, Theme.InkSoft), Theme.SurfaceAlt);
+            Border version = Capsule(Theme.Text("v2.0", 10, Theme.InkSoft), Theme.SurfaceAlt);
             version.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(version, 1);
             brand.Children.Add(version);
@@ -374,7 +365,8 @@ namespace PetNook.UI
             StackPanel nav = new StackPanel();
             nav.Margin = new Thickness(0, 34, 0, 0);
             nav.Children.Add(BuildNavItem(DashboardPage.Home, IconKind.Home, "小窝总览"));
-            nav.Children.Add(BuildNavItem(DashboardPage.Appearance, IconKind.Sparkle, "形象与设置"));
+            nav.Children.Add(BuildNavItem(DashboardPage.Appearance, IconKind.Sparkle, "形象与画风"));
+            nav.Children.Add(BuildNavItem(DashboardPage.PartyAndShift, IconKind.Sun, "派对与轮班"));
             Grid.SetRow(nav, 1);
             layout.Children.Add(nav);
 
@@ -509,7 +501,7 @@ namespace PetNook.UI
             Grid.SetRow(host, 1);
             main.Children.Add(host);
 
-            // 两页共享一个舞台，切换设置时保持宠物的位置和动画进度。
+            // 三页共享一个舞台，切换设置时保持宠物的位置和动画进度。
             host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(294) });
             host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             host.ColumnDefinitions.Add(new ColumnDefinition());
@@ -521,6 +513,9 @@ namespace PetNook.UI
             Grid.SetColumn(_appearancePage, 2);
             host.Children.Add(_homePage);
             host.Children.Add(_appearancePage);
+            _partyPage = BuildPartyPage();
+            Grid.SetColumn(_partyPage, 2);
+            host.Children.Add(_partyPage);
             return main;
         }
 
@@ -612,15 +607,20 @@ namespace PetNook.UI
 
         private void UpdateHeaderText()
         {
-            string name = _session.Settings.PetName;
+            string name = _session.PetName;
             if (_currentPage == DashboardPage.Home)
             {
                 _pageTitle.Text = "小窝总览";
                 _pageSubtitle.Text = "今天也和" + name + "好好待在一起。";
             }
+            else if (_currentPage == DashboardPage.PartyAndShift)
+            {
+                _pageTitle.Text = "派对与轮班";
+                _pageSubtitle.Text = "邀请伙伴同框，或让它们按时接班。";
+            }
             else
             {
-                _pageTitle.Text = "形象与设置";
+                _pageTitle.Text = "形象与画风";
                 _pageSubtitle.Text = "把" + name + "和它的小窝，调成你喜欢的样子。";
             }
         }
@@ -637,8 +637,11 @@ namespace PetNook.UI
 
         private static Border Card()
         {
-            return new Border { Background = Theme.Surface, BorderBrush = Theme.CardLine, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(18), Effect = Theme.Shadow(14, 3, 0.055) };
+            // 不直接在文字容器上挂 DropShadowEffect（否则 WPF 会将其栅格化为 96DPI 位图并关闭 ClearType 导致文字发虚）。
+            Border b = new Border { Background = Theme.Surface, BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(18), SnapsToDevicePixels = true, UseLayoutRounding = true };
+            RenderOptions.SetClearTypeHint(b, ClearTypeHint.Enabled);
+            return b;
         }
 
         private FrameworkElement BuildHomePage()
@@ -777,9 +780,19 @@ namespace PetNook.UI
             Grid.SetRow(matrix, 1);
             statsLayout.Children.Add(matrix);
 
-            TextBlock tip = Theme.Text("拖到屏幕边缘可以藏起来，移近鼠标就会探头。", 11.5, Theme.InkSoft);
-            tip.Margin = new Thickness(0, 10, 0, 0);
-            Border footer = new Border { BorderBrush = Theme.LineSoft, BorderThickness = new Thickness(0, 1, 0, 0), Child = tip };
+            UniformGrid quick = new UniformGrid { Rows = 1, Margin = new Thickness(-3, 13, -3, 0) };
+            ClickCard party = BuildFlatButton("开派对", IconKind.Sparkle, Theme.Forest, Theme.SageSoft, Theme.CanvasDeep, Theme.Line,
+                12, FontWeights.SemiBold, true, delegate { _session.SetPartyMode(!_session.Settings.PartyMode); });
+            ClickCard super = BuildFlatButton("超级派对", IconKind.Sparkle, Theme.Ink, Theme.AccentSoft, Theme.CanvasDeep, Theme.Line,
+                12, FontWeights.SemiBold, true, delegate { _session.SetSuperPartyMode(!_session.Settings.SuperPartyMode); });
+            _partyLabel = (TextBlock)party.Tag;
+            _superLabel = (TextBlock)super.Tag;
+            quick.Children.Add(party);
+            quick.Children.Add(super);
+            quick.Children.Add(BuildFlatButton("演示交班", IconKind.Refresh, Theme.InkSoft, Theme.Canvas, Theme.CanvasDeep,
+                Theme.Line, 12, FontWeights.SemiBold, true, _session.RequestDemoHandover));
+            foreach (ClickCard button in quick.Children) button.Margin = new Thickness(3, 0, 3, 0);
+            Border footer = new Border { BorderBrush = Theme.LineSoft, BorderThickness = new Thickness(0, 1, 0, 0), Child = quick };
             Grid.SetRow(footer, 2);
             statsLayout.Children.Add(footer);
             statsCard.Child = statsLayout;
@@ -792,9 +805,9 @@ namespace PetNook.UI
             ClickCard tile = new ClickCard();
             tile.Height = 88;
             tile.CornerRadius = new CornerRadius(17);
-            tile.Effect = Theme.Shadow(14, 3, 0.055);
             tile.BorderThickness = new Thickness(1);
             tile.Padding = new Thickness(14, 0, 10, 0);
+            RenderOptions.SetClearTypeHint(tile, ClearTypeHint.Enabled);
             tile.SetPalette(Theme.White, Theme.SurfaceAlt, Theme.CanvasDeep);
             // 动画只作用于本卡的画笔，避免修改主题中已冻结的共享颜色。
             SolidColorBrush outline = Theme.CardLine.Clone();
@@ -943,7 +956,7 @@ namespace PetNook.UI
             header.Children.Add(_packCount);
             stack.Children.Add(header);
 
-            UniformGrid gallery = new UniformGrid { Rows = 1, Columns = 3, Margin = new Thickness(-3, 9, -3, 10) };
+            UniformGrid gallery = new UniformGrid { Rows = 1, Columns = 3, Margin = new Thickness(-3, 5, -3, 5) };
             gallery.Children.Add(BuildPortrait(_session.Packs.Find(PetPack.ButterBearId), "融化·戳手指"));
             gallery.Children.Add(BuildPortrait(_session.Packs.Find(PetPack.SquidwardId), "钞能力·长触手"));
             gallery.Children.Add(BuildPortrait(_session.Packs.Find(PetPack.CapybaraId), "滑板·头顶橘子"));
@@ -958,7 +971,7 @@ namespace PetNook.UI
                 button.Margin = new Thickness(7, 0, 0, 0);
                 selector.Children.Add(button);
             }
-            _packDropdown = new Dropdown { UiScale = _uiScale, Height = 34, Placeholder = "经典款 / 外部素材包" };
+            _packDropdown = new Dropdown { UiScale = _uiScale, Height = 34, Placeholder = "外部素材包" };
             _packDropdown.SelectionChanged += OnPackSelectionChanged;
             selector.Children.Add(_packDropdown);
             stack.Children.Add(selector);
@@ -970,8 +983,14 @@ namespace PetNook.UI
         {
             Border card = Card();
             card.Padding = new Thickness(15, 10, 15, 10);
-            card.Margin = new Thickness(0, 9, 0, 9);
+            card.Margin = new Thickness(0, 6, 0, 6);
             StackPanel stack = new StackPanel();
+            Grid title = new Grid { Margin = new Thickness(0, 2, 0, 10) };
+            title.Children.Add(Theme.Text("专属定制", 14, Theme.Ink, FontWeights.SemiBold));
+            TextBlock hint = Theme.Text("每只伙伴独立保存名字", 11, Theme.Muted);
+            hint.HorizontalAlignment = HorizontalAlignment.Right;
+            title.Children.Add(hint);
+            stack.Children.Add(title);
             Grid nameRow = new Grid();
             nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
             nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -982,9 +1001,9 @@ namespace PetNook.UI
 
             _nameBox = UiFactory.RoundedTextBox();
             _nameBox.Height = 32;
-            _nameBox.Text = _session.Settings.PetName;
+            _nameBox.Text = _session.PetName;
             _nameBox.MaxLength = 8;
-            _nameBox.ToolTip = "最多 8 个字，改完会自动保存。";
+            _nameBox.ToolTip = "每个伙伴各自保存独立名字，最多 8 个字。";
             _nameBox.GotKeyboardFocus += delegate { _nameBox.SelectAll(); };
             _nameBox.TextChanged += OnNameBoxTextChanged;
             _nameBox.LostKeyboardFocus += OnNameBoxLostFocus;
@@ -1078,6 +1097,9 @@ namespace PetNook.UI
             Grid.SetColumn(styleSegment, 1);
             styleRow.Children.Add(styleSegment);
             stack.Children.Add(styleRow);
+            _styleHint = Theme.Text("", 11, Theme.Muted);
+            _styleHint.Margin = new Thickness(70, 6, 0, 2);
+            stack.Children.Add(_styleHint);
 
             card.Child = stack;
             return card;
@@ -1089,7 +1111,7 @@ namespace PetNook.UI
             card.Padding = new Thickness(16, 8, 16, 8);
             StackPanel stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             Grid heading = new Grid();
-            heading.Children.Add(Theme.Text("陪伴方式", 14, Theme.Ink, FontWeights.SemiBold));
+            heading.Children.Add(Theme.Text("桌面行为", 14, Theme.Ink, FontWeights.SemiBold));
             ClickCard reset = BuildFlatButton("重置状态", null, Theme.InkSoft, Theme.Transparent,
                 Theme.Canvas, Theme.Line, 11, FontWeights.Normal, true, _session.ResetStats);
             reset.HorizontalAlignment = HorizontalAlignment.Right;
@@ -1126,12 +1148,160 @@ namespace PetNook.UI
                 }
             };
 
-            stack.Children.Add(BuildToggleRow("始终置顶", "让桌宠一直显示在其它窗口前面", _topToggle, new Thickness(0, 7, 0, 0)));
-            stack.Children.Add(BuildToggleRow("开机自动启动", "登录 Windows 后自动启动桌宠", _startupToggle, new Thickness(0, 6, 0, 0)));
-            stack.Children.Add(BuildToggleRow("空闲时散步", "没事时在桌面上慢慢溜达", _wanderToggle, new Thickness(0, 6, 0, 0)));
+            stack.Children.Add(BuildToggleRow("始终置顶", "让桌宠一直显示在其它窗口前面", _topToggle, new Thickness(0, 10, 0, 0)));
+            stack.Children.Add(BuildToggleRow("开机自动启动", "登录 Windows 后自动启动桌宠", _startupToggle, new Thickness(0, 10, 0, 0)));
+            stack.Children.Add(BuildToggleRow("空闲时散步", "没事时在桌面上慢慢溜达", _wanderToggle, new Thickness(0, 10, 0, 0)));
 
             card.Child = stack;
             return card;
+        }
+
+        private Grid BuildPartyPage()
+        {
+            Grid page = new Grid();
+            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            page.RowDefinitions.Add(new RowDefinition());
+            Border party = Card();
+            party.Padding = new Thickness(19, 18, 19, 18);
+            StackPanel modes = new StackPanel();
+            party.Child = modes;
+            page.Children.Add(party);
+            Grid heading = new Grid();
+            heading.Children.Add(Theme.Text("派对模式", 15, Theme.Ink, FontWeights.SemiBold));
+            _partyCount = Theme.Text("", 11, Theme.ForestMid, FontWeights.SemiBold);
+            Border count = Capsule(_partyCount, Theme.SageSoft);
+            count.HorizontalAlignment = HorizontalAlignment.Right;
+            heading.Children.Add(count);
+            modes.Children.Add(heading);
+            UniformGrid selector = new UniformGrid { Rows = 1 };
+            string[] names = { "单宠陪伴", "普通派对", "超级派对" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                int index = i;
+                _modes[i] = BuildFlatButton(names[i], null, Theme.Ink, Theme.Transparent, Theme.White,
+                    Theme.Line, 12, FontWeights.SemiBold, true, delegate { _session.SetPartyModes(index == 1, index == 2); });
+                selector.Children.Add(_modes[i]);
+            }
+            modes.Children.Add(new Border { Background = Theme.CanvasDeep, CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(3), Margin = new Thickness(0, 15, 0, 13), Child = selector });
+            modes.Children.Add(Theme.Text("普通派对   每种形象出场一位，大家共用当前画风。", 12, Theme.InkSoft));
+            TextBlock caption = Theme.Text("超级派对   内置伙伴三种画风同框，外部伙伴各一位。", 12, Theme.InkSoft);
+            caption.Margin = new Thickness(0, 7, 0, 0);
+            modes.Children.Add(caption);
+
+            Border shifts = Card();
+            shifts.Margin = new Thickness(0, 14, 0, 0);
+            shifts.Padding = new Thickness(19, 18, 19, 18);
+            Grid.SetRow(shifts, 1);
+            page.Children.Add(shifts);
+            DockPanel content = new DockPanel();
+            shifts.Child = content;
+            StackPanel top = new StackPanel();
+            DockPanel.SetDock(top, Dock.Top);
+            content.Children.Add(top);
+            Grid title = new Grid();
+            title.Children.Add(Theme.Text("分时段轮班", 15, Theme.Ink, FontWeights.SemiBold));
+            ClickCard demo = BuildFlatButton("演示交班", IconKind.Refresh, Theme.White, Theme.Ink, Theme.ForestMid,
+                Theme.Forest, 12, FontWeights.SemiBold, true, _session.RequestDemoHandover);
+            demo.HorizontalAlignment = HorizontalAlignment.Right;
+            demo.CornerRadius = new CornerRadius(16);
+            demo.Padding = new Thickness(13, 6, 13, 6);
+            title.Children.Add(demo);
+            top.Children.Add(title);
+            _shiftToggle = new ToggleSwitch();
+            _shiftToggle.CheckedChanged += delegate
+            {
+                if (!_updatingUi) _session.SetShiftScheduleEnabled(_shiftToggle.IsChecked);
+            };
+            Grid toggle = new Grid { Margin = new Thickness(0, 16, 0, 12) };
+            _shiftToggle.HorizontalAlignment = HorizontalAlignment.Right;
+            toggle.Children.Add(_shiftToggle);
+            StackPanel text = new StackPanel();
+            text.Children.Add(Theme.Text("按时间轮班", 13, Theme.Ink, FontWeights.SemiBold));
+            _shiftSummary = Theme.Text("", 11, Theme.InkSoft);
+            _shiftSummary.TextWrapping = TextWrapping.Wrap;
+            _shiftSummary.MaxWidth = 295;
+            _shiftSummary.HorizontalAlignment = HorizontalAlignment.Left;
+            _shiftSummary.Margin = new Thickness(0, 4, 0, 0);
+            text.Children.Add(_shiftSummary);
+            toggle.Children.Add(text);
+            top.Children.Add(toggle);
+            _shiftStatus = Theme.Text("", 11.5, Theme.Muted);
+            DockPanel.SetDock(_shiftStatus, Dock.Bottom);
+            content.Children.Add(_shiftStatus);
+            UniformGrid bar = new UniformGrid { Columns = 1 };
+            content.Children.Add(bar);
+            string[] ids = { PetPack.CapybaraId, PetPack.SquidwardId, PetPack.ButterBearId };
+            for (int i = 0; i < ids.Length; i++)
+            {
+                DockPanel slot = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+                PetPack pack = _session.Packs.Find(ids[i]);
+                slot.Children.Add(new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22),
+                    Margin = new Thickness(0, 0, 12, 0), Background = Theme.Alpha(NookScene.Tint(pack.CharacterKind), 80), Child = Portrait(pack) });
+                StackPanel details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                _shiftNames[i] = Theme.Text("", 13, Theme.Ink, FontWeights.SemiBold);
+                details.Children.Add(_shiftNames[i]);
+                _ranges[i] = Theme.Text("", 11.5, Theme.InkSoft);
+                _ranges[i].Margin = new Thickness(0, 4, 0, 0);
+                details.Children.Add(_ranges[i]);
+                DockPanel pill = new DockPanel();
+                _earlier[i] = BuildShiftButton(i, -PetShiftSchedule.StepMinutes);
+                _later[i] = BuildShiftButton(i, PetShiftSchedule.StepMinutes);
+                DockPanel.SetDock(_later[i], Dock.Right);
+                pill.Children.Add(_earlier[i]);
+                pill.Children.Add(_later[i]);
+                _shiftTimes[i] = Theme.Text("", 12, Theme.Ink, FontWeights.SemiBold);
+                _shiftTimes[i].HorizontalAlignment = HorizontalAlignment.Center;
+                _shiftTimes[i].VerticalAlignment = VerticalAlignment.Center;
+                pill.Children.Add(_shiftTimes[i]);
+                Border stepper = new Border { Background = Theme.Canvas, BorderBrush = Theme.Line, Width = 126,
+                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(17), Child = pill, VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(stepper, Dock.Right);
+                slot.Children.Add(stepper);
+                slot.Children.Add(details);
+                bar.Children.Add(new Border { BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = Theme.LineSoft, Child = slot });
+            }
+            return page;
+        }
+
+        private ClickCard BuildShiftButton(int index, int delta)
+        {
+            ClickCard button = BuildFlatButton(delta < 0 ? "−" : "+", null, Theme.Forest, Theme.Transparent,
+                Theme.CanvasDeep, Theme.Line, 14, FontWeights.SemiBold, true, delegate
+                {
+                    AppSettings s = _session.Settings;
+                    int[] starts = { s.MorningShiftStartMinutes, s.NoonShiftStartMinutes, s.AfternoonShiftStartMinutes };
+                    starts[index] += delta;
+                    _session.SetShiftStartMinutes(starts[0], starts[1], starts[2]);
+                });
+            button.Padding = new Thickness(0);
+            button.Width = button.Height = 32;
+            return button;
+        }
+
+        private void RefreshShiftBar()
+        {
+            AppSettings s = _session.Settings;
+            _shiftNames[0].Text = "早班 · " + s.GetPetName(PetPack.CapybaraId, "豚豚");
+            _shiftNames[1].Text = "午班 · " + s.GetPetName(PetPack.SquidwardId, "章鱼哥");
+            _shiftNames[2].Text = "下午 · " + s.GetPetName(PetPack.ButterBearId, "布丁");
+            string summary = PetShiftSchedule.GetShiftSummary(s);
+            if (_shiftSummary.Text == summary) return;
+            _shiftSummary.Text = summary;
+            int[] starts = { s.MorningShiftStartMinutes, s.NoonShiftStartMinutes, s.AfternoonShiftStartMinutes };
+            string[] pets = { "滑板卡皮巴拉", "打工章鱼哥", "奶油皇冠熊" };
+            for (int i = 0; i < starts.Length; i++)
+            {
+                // 在触及相邻班次前禁用按钮，调整一个时间不会连带移动其他班次。
+                const int step = PetShiftSchedule.StepMinutes;
+                _earlier[i].IsEnabled = starts[i] - step >= (i == 0 ? 0 : starts[i - 1] + step);
+                _later[i].IsEnabled = starts[i] + step <= (i == 2 ? PetShiftSchedule.LatestStart : starts[i + 1] - step);
+                _shiftTimes[i].Text = PetShiftSchedule.FormatTime(starts[i]);
+                string end = i == 2 ? "次日 " + PetShiftSchedule.FormatTime(starts[0]) : PetShiftSchedule.FormatTime(starts[i + 1]);
+                _ranges[i].Text = _shiftTimes[i].Text + " – " + end;
+                ((DockPanel)_shiftTimes[i].Parent).ToolTip = _ranges[i].Text
+                    + " 由" + pets[i] + "值班，每次点击 ±30 分钟";
+            }
         }
 
         private FrameworkElement BuildToggleRow(string title, string description, ToggleSwitch toggle, Thickness margin)
@@ -1141,11 +1311,10 @@ namespace PetNook.UI
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // 标题与说明共用一行，三项开关在固定高度内保持等距。
             StackPanel text = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             TextBlock titleBlock = Theme.Text(title, 12.5, Theme.Ink, FontWeights.SemiBold);
-            titleBlock.Width = 92;
-            TextBlock descBlock = Theme.Text(description, 11, Theme.InkSoft);
+            titleBlock.Width = 105;
+            TextBlock descBlock = Theme.Text(description, 11.5, Theme.InkSoft);
             descBlock.Margin = new Thickness(0, 2, 0, 0);
             descBlock.TextTrimming = TextTrimming.CharacterEllipsis;
             text.Children.Add(titleBlock);
@@ -1266,7 +1435,6 @@ namespace PetNook.UI
                     ClickCard card = pair.Value;
                     card.BorderThickness = new Thickness(selected ? 1.8 : 1);
                     card.BorderBrush = selected ? Theme.Ink : Theme.CardLine;
-                    card.Effect = selected ? Theme.Shadow(14, 3, 0.055) : null;
                     ((Border)card.Tag).Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
@@ -1376,7 +1544,7 @@ namespace PetNook.UI
             {
                 return;
             }
-            string normalized = AppSettings.SanitizeName(_nameBox.Text);
+            string normalized = AppSettings.SanitizeName(string.IsNullOrWhiteSpace(_nameBox.Text) ? _session.CurrentPack.DefaultPetName : _nameBox.Text);
             _updatingUi = true;
             _nameBox.Text = normalized;
             _updatingUi = false;
@@ -1394,7 +1562,7 @@ namespace PetNook.UI
             else if (e.Key == Key.Escape)
             {
                 _updatingUi = true;
-                _nameBox.Text = _session.Settings.PetName;
+                _nameBox.Text = _session.PetName;
                 _updatingUi = false;
                 Keyboard.ClearFocus();
                 e.Handled = true;
@@ -1433,16 +1601,14 @@ namespace PetNook.UI
                     {
                         caption = pack.Description;
                     }
-                    else if (pack.IsBuiltin)
-                    {
-                        caption = "内置形象 · 无需素材文件";
-                    }
                     else
                     {
                         caption = "外部素材包 · " + pack.Animations.Count + " 段动画";
                     }
                     items.Add(new DropdownItem(pack.Id, pack.Name, caption));
                 }
+                _packDropdown.IsEnabled = items.Count > 0;
+                _packDropdown.Placeholder = items.Count == 0 ? "外部素材包（暂无）" : "外部素材包";
                 _packDropdown.SetItems(items, _session.Settings.AssetPackId);
 
                 int builtins = _session.Packs.BuiltinCount;
@@ -1475,7 +1641,7 @@ namespace PetNook.UI
             _updatingUi = true;
             try
             {
-                string name = _session.Settings.PetName;
+                string name = _session.PetName;
                 PetPack pack = _session.CurrentPack;
                 if (pack == null)
                 {
@@ -1515,8 +1681,9 @@ namespace PetNook.UI
                 SetStat(_energyStat, _session.Energy);
                 SetStat(_bondStat, _session.Bond);
 
-                if (!_nameBox.IsKeyboardFocused && _nameBox.Text != name)
+                if (_editingPack != pack.Id || (!_nameBox.IsKeyboardFocused && _nameBox.Text != name))
                 {
+                    _editingPack = pack.Id;
                     _nameBox.Text = name;
                 }
 
@@ -1558,6 +1725,20 @@ namespace PetNook.UI
 
                 _topToggle.SetChecked(_session.Settings.AlwaysOnTop, false);
                 _startupToggle.SetChecked(_session.Settings.LaunchAtStartup, false);
+                _partyLabel.Text = _session.Settings.PartyMode ? "结束派对" : "开派对";
+                RefreshShiftBar();
+                _shiftToggle.SetChecked(_session.Settings.ShiftScheduleEnabled, false);
+                _superLabel.Text = _session.Settings.SuperPartyMode ? "结束超级派对" : "超级派对";
+                _styleHint.Text = (string)_styleCards[selectedStyle].ToolTip;
+                _partyCount.Text = "可集结 " + _session.GetSuperPartyTotalCount() + " 位 · 上限 " + PetSession.MaxSuperPartyPets;
+                int mode = _session.Settings.SuperPartyMode ? 2 : _session.Settings.PartyMode ? 1 : 0;
+                for (int i = 0; i < _modes.Length; i++)
+                {
+                    bool active = i == mode;
+                    _modes[i].SetPalette(active ? Theme.Ink : Theme.Transparent, active ? Theme.Ink : Theme.White, Theme.ForestMid);
+                    ((TextBlock)_modes[i].Tag).Foreground = active ? Theme.White : Theme.InkSoft;
+                }
+                _shiftStatus.Text = _session.InParty ? "派对期间暂停轮班，演示会结束派对。" : "每次调整 30 分钟，修改后自动保存。";
                 _wanderToggle.SetChecked(_session.Settings.WanderEnabled, false);
 
                 _previewName.Text = name;

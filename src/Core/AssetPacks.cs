@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 namespace PetNook.Core
 {
     /// <summary>
-    /// 管理内置的 3+1 只桌宠形象，并扫描 Assets/Pets 下的扩展素材包。
+    /// 管理内置的 3 只桌宠形象，并扫描 Assets/Pets 下的扩展素材包。
     /// 文件夹名称以 "_" 或 "." 开头时会被忽略，方便放模板或草稿。
     /// </summary>
     public sealed class PackStore
@@ -68,7 +68,6 @@ namespace PetNook.Core
             Packs.Add(PetPack.CreateButterBear());
             Packs.Add(PetPack.CreateSquidward());
             Packs.Add(PetPack.CreateCapybara());
-            Packs.Add(PetPack.CreateBuiltin());
         }
 
         public PetPack Find(string id)

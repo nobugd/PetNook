@@ -107,6 +107,7 @@ namespace PetNook.UI
             block.Foreground = foreground;
             block.FontWeight = weight;
             TextOptions.SetTextFormattingMode(block, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(block, TextRenderingMode.ClearType);
             return block;
         }
 
@@ -118,7 +119,7 @@ namespace PetNook.UI
             effect.ShadowDepth = depth;
             effect.Direction = 270;
             effect.Opacity = opacity;
-            effect.RenderingBias = RenderingBias.Performance;
+            effect.RenderingBias = RenderingBias.Quality;
             return effect;
         }
 

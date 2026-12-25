@@ -107,7 +107,7 @@ namespace PetNook.UI
         private Border _avatar;
         private PetPack _portraitPack;
         private Dropdown _dropdown;
-        private ClickCard _sleep, _visibility;
+        private ClickCard _sleep, _visibility, _party, _superParty, _shift;
         private Action _refreshChips;
         private readonly ScaleTransform _scale = new ScaleTransform();
         private readonly TranslateTransform _slide = new TranslateTransform();
@@ -258,7 +258,7 @@ namespace PetNook.UI
             _avatar = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(20) };
             header.Children.Add(_avatar);
             StackPanel info = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            _name = Theme.Text(_session.Settings.PetName, 14, Theme.Ink, FontWeights.Bold);
+            _name = Theme.Text(_session.PetName, 14, Theme.Ink, FontWeights.Bold);
             _name.TextTrimming = TextTrimming.CharacterEllipsis;
             info.Children.Add(_name);
             _status = Theme.Text("", 11, Theme.Muted);
@@ -280,7 +280,7 @@ namespace PetNook.UI
             _list.Children.Add(partners);
             if (extra.Count > 0)
             {
-                Dropdown more = new Dropdown { Height = 30, Margin = new Thickness(3, 5, 3, 0), Placeholder = "经典款 / 外部素材包" };
+                Dropdown more = new Dropdown { Height = 30, Margin = new Thickness(3, 5, 3, 0), Placeholder = "外部素材包" };
                 _dropdown = more;
                 more.SetItems(extra, pack.Id);
                 more.SelectionChanged += delegate { Run(delegate { _session.SelectPack(more.SelectedId); }, true); };
@@ -298,6 +298,13 @@ namespace PetNook.UI
                 CornerRadius = new CornerRadius(11), Margin = new Thickness(3, 0, 3, 3), Child = styles });
             _list.Children.Add(PetWindow.Divider());
             AddRow("打开小窝", IconKind.Home, Theme.ForestMid, delegate { FadeOut(_openDashboard); }, false, true);
+            _party = AddRow("一起开派对", IconKind.Sparkle, Theme.Gold,
+                delegate { _session.SetPartyMode(!_session.Settings.PartyMode); }, true, false);
+            _superParty = AddRow("超级派对", IconKind.Sparkle, Theme.Coral,
+                delegate { _session.SetSuperPartyMode(!_session.Settings.SuperPartyMode); }, true, false);
+            _shift = AddRow("按时间轮班", IconKind.Sun, Theme.Gold,
+                delegate { _session.SetShiftScheduleEnabled(!_session.Settings.ShiftScheduleEnabled); }, true, false);
+            AddRow("演示交班", IconKind.Sparkle, Theme.Sky, _session.RequestDemoHandover, true, false);
             AddRow("互动摸摸", IconKind.Heart, Theme.Coral, delegate { _session.Trigger(PetAction.Pet); }, true, false);
             AddRow("喂点好吃的", IconKind.Cookie, Theme.AccentDeep, delegate { _session.Trigger(PetAction.Eat); }, true, false);
             AddRow("一起玩耍", IconKind.Ball, Theme.Sky, delegate { _session.Trigger(PetAction.Play); }, true, false);
@@ -319,8 +326,16 @@ namespace PetNook.UI
                 _avatar.Child = DashboardWindow.Portrait(pack);
                 if (_dropdown != null) _dropdown.Select(pack.Id, false);
             }
-            _name.Text = _session.Settings.PetName;
+            _name.Text = _session.PetName;
             _refreshChips();
+            bool shift = _session.Settings.ShiftScheduleEnabled;
+            PetWindow.UpdateMenuRow(_shift, "按时间轮班", shift ? IconKind.Check : IconKind.Sun, shift ? Theme.Sage : Theme.Gold);
+            bool super = _session.Settings.SuperPartyMode;
+            PetWindow.UpdateMenuRow(_superParty, super ? "结束超级派对" : "超级派对",
+                super ? IconKind.Check : IconKind.Sparkle, super ? Theme.Sage : Theme.Coral);
+            bool party = _session.Settings.PartyMode;
+            PetWindow.UpdateMenuRow(_party, party ? "结束派对" : "一起开派对",
+                party ? IconKind.Check : IconKind.Sparkle, party ? Theme.Sage : Theme.Gold);
             bool asleep = _session.IsAsleep;
             PetWindow.UpdateMenuRow(_sleep, asleep ? "叫醒它" : "哄它睡觉", asleep ? IconKind.Sun : IconKind.Moon,
                 asleep ? Theme.Gold : Theme.ForestMid);
@@ -338,7 +353,7 @@ namespace PetNook.UI
             TextBlock text = Theme.Text(label, 11.5, Theme.Ink);
             _refreshChips += delegate
             {
-                bool active = key == (partner ? _session.Settings.AssetPackId : _session.Settings.RenderStyle);
+                bool active = key == (partner ? _session.ActivePackId : _session.Settings.RenderStyle);
                 Brush fill = active ? (partner ? Theme.Ink : Theme.White) : (partner ? Theme.CanvasDeep : Theme.Transparent);
                 chip.SetPalette(fill, active ? fill : Theme.LineSoft, active ? fill : Theme.Line);
                 text.Foreground = active && partner ? Theme.White : Theme.Ink;

@@ -108,11 +108,13 @@ namespace PetNook.UI
         public event EventHandler HideRequested;
         public event EventHandler ExitRequested;
 
+        internal PetSession Session { get { return _session; } }
+
         public PetWindow(PetSession session)
         {
             _session = session;
             _random = new Random();
-            _lastSeenScale = _session.Settings.PetScale;
+            _lastSeenScale = _session.DisplayScale;
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -144,6 +146,12 @@ namespace PetNook.UI
             _root.Children.Add(_bubble);
 
             _menuList = new StackPanel();
+            Border cardShadow = new Border();
+            cardShadow.Background = Theme.Surface;
+            cardShadow.CornerRadius = new CornerRadius(14);
+            cardShadow.Effect = Theme.Shadow(22, 7, 0.2);
+            cardShadow.IsHitTestVisible = false;
+
             Border card = new Border();
             card.Background = Theme.Surface;
             card.BorderBrush = Theme.Line;
@@ -151,13 +159,21 @@ namespace PetNook.UI
             card.CornerRadius = new CornerRadius(14);
             card.Padding = new Thickness(6);
             card.MinWidth = 204;
-            card.Effect = Theme.Shadow(22, 7, 0.2);
+            card.SnapsToDevicePixels = true;
+            card.UseLayoutRounding = true;
+            RenderOptions.SetClearTypeHint(card, ClearTypeHint.Enabled);
+            TextOptions.SetTextFormattingMode(card, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(card, TextRenderingMode.ClearType);
             card.Child = _menuList;
+
+            Grid cardWrap = new Grid();
+            cardWrap.Children.Add(cardShadow);
+            cardWrap.Children.Add(card);
 
             Border host = new Border();
             host.Background = Brushes.Transparent;
             host.Padding = new Thickness(10, 8, 10, 14);
-            host.Child = card;
+            host.Child = cardWrap;
 
             _menuPopup = new Popup();
             _menuPopup.AllowsTransparency = true;
@@ -178,7 +194,7 @@ namespace PetNook.UI
             _session.Bubble += OnBubble;
         }
 
-        public void SavePosition()
+        public void SavePosition(bool save = true)
         {
             if (double.IsNaN(Left) || double.IsNaN(Top))
             {
@@ -189,11 +205,11 @@ namespace PetNook.UI
                 double anchorLeft;
                 double anchorTop;
                 ComputeEdgeTarget(_edge, DockMode.Exposed, _edgeMonitor, out anchorLeft, out anchorTop);
-                _session.RememberPosition(anchorLeft, anchorTop, EdgeName(_edge));
+                _session.RememberPosition(anchorLeft, anchorTop, EdgeName(_edge), save);
             }
             else
             {
-                _session.RememberPosition(Left, Top, null);
+                _session.RememberPosition(Left, Top, null, save);
             }
         }
 
@@ -241,7 +257,7 @@ namespace PetNook.UI
                 _frameHooked = true;
             }
             ApplyTopmostZOrder();
-            TryRestoreDockFromSettings();
+            if (!_inShift) TryRestoreDockFromSettings();
         }
 
         private void ApplyTopmostZOrder()
@@ -250,7 +266,7 @@ namespace PetNook.UI
             try
             {
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
-                if (hwnd != IntPtr.Zero)
+                if (hwnd != IntPtr.Zero && IsVisible)
                 {
                     IntPtr insertAfter = _session.Settings.AlwaysOnTop ? HwndTopMost : HwndNoTopMost;
                     SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpShowWindow);
@@ -270,7 +286,13 @@ namespace PetNook.UI
             }
             _session.Changed -= OnSessionChanged;
             _session.Bubble -= OnBubble;
+            HideBubble();
             _menuPopup.IsOpen = false;
+        }
+
+        internal void SyncSharedSettings(object sender, EventArgs e)
+        {
+            _session.SyncFromSharedSettings();
         }
 
         private void OnSessionChanged(object sender, EventArgs e)
@@ -282,13 +304,14 @@ namespace PetNook.UI
             if (_walking && (_session.Action != PetAction.Walk || !_session.Settings.WanderEnabled))
             {
                 _walking = false;
+                _session.FinishWalk();
             }
 
             if (_edge != DockSide.None)
             {
-                if (Math.Abs(_session.Settings.PetScale - _lastSeenScale) > 0.0001)
+                if (Math.Abs(_session.DisplayScale - _lastSeenScale) > 0.0001)
                 {
-                    _lastSeenScale = _session.Settings.PetScale;
+                    _lastSeenScale = _session.DisplayScale;
                     if (_edgeMode != DockMode.None)
                     {
                         ComputeEdgeTarget(_edge, _edgeMode, _edgeMonitor, out _edgeTargetLeft, out _edgeTargetTop);
@@ -333,13 +356,57 @@ namespace PetNook.UI
         // 位置与范围
         // ------------------------------------------------------------------
 
+        private bool _inShift;
+        private DockSide _shiftEdge;
+
+        // 演出期间由同一条时间线驱动两扇窗口，暂停散步、光标反应和自动贴边。
+        internal void BeginShift()
+        {
+            _inShift = true;
+            _walking = false;
+            IsHitTestVisible = false;
+            _shiftEdge = _edge;
+            HideBubble();
+            ClearEdgeState();
+            _session.UpdateCursorContext(false, 0, 0, 9999, false, false);
+        }
+
+        internal void ShiftLine(string text, double seconds)
+        {
+            _bubble.Show(text, seconds);
+        }
+
+        internal void EndShift(PetWindow incoming)
+        {
+            // 接续客宠的弹簧、步态和朝向，避免主窗口恢复时闪回上一只的姿势。
+            if (incoming != null) _petView.Motion = incoming._petView.Motion;
+            _inShift = false;
+            IsHitTestVisible = true;
+            Opacity = 1;
+            HideBubble();
+            _session.PerformShift(PetAction.Idle, _session.Facing);
+            _nextWanderAt = _session.Now + NextWanderDelay(16, 28);
+            if (_shiftEdge != DockSide.None) EnterEdge(_shiftEdge, true);
+            else SavePosition();
+        }
+
+        internal void RestorePlacement()
+        {
+            _walking = false;
+            HideBubble();
+            ClearEdgeState();
+            PositionOnFirstShow();
+            if (IsLoaded) TryRestoreDockFromSettings();
+        }
+
         private void PositionOnFirstShow()
         {
             Rect work = SystemParameters.WorkArea;
             double defaultLeft = work.Right - Width - 22;
             double defaultTop = work.Bottom - Height - 2;
-            double left = _session.Settings.PetLeft.HasValue ? _session.Settings.PetLeft.Value : defaultLeft;
-            double top = _session.Settings.PetTop.HasValue ? _session.Settings.PetTop.Value : defaultTop;
+            SavedPetPlacement pos = _session.Placement;
+            double left = pos == null ? defaultLeft : pos.Left;
+            double top = pos == null ? defaultTop : pos.Top;
             Left = ClampLeft(left);
             Top = ClampTop(top);
         }
@@ -379,17 +446,17 @@ namespace PetNook.UI
 
         private void OnFrame(object sender, EventArgs e)
         {
+            if (_session.PauseGuestFrames) return;
             long ticks = Stopwatch.GetTimestamp();
             double dt = (ticks - _lastFrameTicks) / (double)Stopwatch.Frequency;
+            if (_session.ManyGuests && !_isPointerDown && !IsMouseOver && !_walking && _edge == DockSide.None
+                && dt < 0.049) return;
             _lastFrameTicks = ticks;
             if (dt <= 0 || dt > 0.2)
             {
                 return;
             }
-            if (!IsVisible)
-            {
-                return;
-            }
+            if (!IsVisible || _inShift) return;
 
             double now = _session.Now;
 
@@ -424,7 +491,7 @@ namespace PetNook.UI
                     return;
                 }
                 double baseSpeed = _session.CurrentKind == PetCharacterKind.Capybara ? 72.0 : 44.0;
-                double speed = baseSpeed * _session.Settings.PetScale;
+                double speed = baseSpeed * _session.DisplayScale;
                 double diff = _walkTargetLeft - Left;
                 double step = speed * dt;
                 if (Math.Abs(diff) <= step)
@@ -432,7 +499,7 @@ namespace PetNook.UI
                     Left = _walkTargetLeft;
                     _walking = false;
                     _session.FinishWalk();
-                    _session.RememberPosition(Left, Top, null);
+                    _session.RememberPosition(Left, Top, null, !_session.ManyGuests);
                     _nextWanderAt = _session.Now + NextWanderDelay(18.0, 34.0);
                 }
                 else
@@ -464,7 +531,7 @@ namespace PetNook.UI
                 double localY = cursorDip.Y - Top;
 
                 double groundY = Height - Math.Max(26.0, Height * 0.11);
-                double scale = Math.Min(Width, Height) / PetView.DesignStage * _session.Settings.PetScale;
+                double scale = Math.Min(Width, Height) / PetView.DesignStage * _session.DisplayScale;
                 if (scale < 0.05)
                 {
                     return false;
@@ -554,11 +621,9 @@ namespace PetNook.UI
             {
                 return;
             }
-            DockSide side = ParseEdge(_session.Settings.DockEdge);
-            if (side == DockSide.None || !_session.Settings.PetLeft.HasValue || !_session.Settings.PetTop.HasValue)
-            {
-                return;
-            }
+            SavedPetPlacement pos = _session.Placement;
+            DockSide side = pos == null ? DockSide.None : ParseEdge(pos.DockEdge);
+            if (side == DockSide.None) return;
             EnterEdge(side, false);
             double now = _session.Now;
             _edgeNextPeekAt = now + 1.4 + _random.NextDouble() * 0.6;
@@ -566,7 +631,7 @@ namespace PetNook.UI
         }
 
         /// <summary>获取当前显示器工作区边界（DIP，底边正好落在 Windows 任务栏顶边，实现扒在任务栏上）。</summary>
-        private Rect GetCurrentMonitorBoundsDip()
+        internal Rect GetCurrentMonitorBoundsDip()
         {
             try
             {
@@ -607,7 +672,7 @@ namespace PetNook.UI
 
         private void GetPetExtents(out double scale, out double petLeft, out double petRight, out double petTop, out double petBottom)
         {
-            scale = Math.Min(Width, Height) / PetView.DesignStage * _session.Settings.PetScale;
+            scale = Math.Min(Width, Height) / PetView.DesignStage * _session.DisplayScale;
             double centerX = Width / 2.0;
             double groundY = Height - Math.Max(26.0, Height * 0.11);
             petLeft = centerX - 88.0 * scale;
@@ -761,7 +826,7 @@ namespace PetNook.UI
             double x1 = Math.Min(Width, _edgeMonitor.Right - Left);
             double y1 = Math.Min(Height, _edgeMonitor.Bottom - Top);
             // 窗口仍在滑动时，以实际裁剪线反算舞台坐标，手指不会跟着头部漂移。
-            double scale = Math.Min(Width, Height) / PetView.DesignStage * _session.Settings.PetScale;
+            double scale = Math.Min(Width, Height) / PetView.DesignStage * _session.DisplayScale;
             double normal = _edge == DockSide.Bottom ? y1 - Height / 2 :
                 _edge == DockSide.Top ? Height / 2 - y0 :
                 _edge == DockSide.Left ? Width / 2 - x0 : x1 - Width / 2;
@@ -1152,7 +1217,7 @@ namespace PetNook.UI
             _menuList.Children.Clear();
 
             StackPanel header = new StackPanel();
-            TextBlock title = Theme.Text(_session.Settings.PetName + " · " + _session.CurrentPack.Name, 13.0, Theme.Ink, FontWeights.SemiBold);
+            TextBlock title = Theme.Text(_session.PetName + " · " + (_session.HasFixedStyle ? PetSession.StyleName(_session.ActiveRenderStyle) : _session.CurrentPack.Name), 13.0, Theme.Ink, FontWeights.SemiBold);
             TextBlock sub = Theme.Text("亲密 Lv." + _session.BondLevel + " · " + _session.StatusLine, 10.4, Theme.Muted);
             sub.Margin = new Thickness(0, 2, 0, 0);
             header.Children.Add(title);
@@ -1163,7 +1228,23 @@ namespace PetNook.UI
             _menuList.Children.Add(headerHost);
             _menuList.Children.Add(Divider());
 
-            // 快捷切换三只核心桌宠
+            // 客宠锁定自身形象，切换主宠由小窝或主窗口负责。
+            if (!_session.IsGuest) AddPartnerRows();
+            bool party = _session.Settings.PartyMode;
+            _menuList.Children.Add(MenuRow(party ? "结束派对" : "一起开派对", IconKind.Sparkle, Theme.AccentDeep,
+                delegate { _session.SetPartyMode(!party); }, !_session.IsGuest));
+            bool super = _session.Settings.SuperPartyMode;
+            _menuList.Children.Add(MenuRow(super ? "结束超级派对" : "超级派对", super ? IconKind.Check : IconKind.Sparkle, Theme.Gold,
+                delegate { _session.SetSuperPartyMode(!super); }, !_session.IsGuest));
+            bool shift = _session.Settings.ShiftScheduleEnabled;
+            _menuList.Children.Add(MenuRow("按时间轮班", shift ? IconKind.Check : IconKind.Sun, Theme.Forest,
+                delegate { _session.SetShiftScheduleEnabled(!shift); }, true));
+            _menuList.Children.Add(MenuRow("演示交班", IconKind.Sparkle, Theme.Sky, _session.RequestDemoHandover));
+            AddActionRows();
+        }
+
+        private void AddPartnerRows()
+        {
             TextBlock switchTitle = Theme.Text("切换伙伴", 10.2, Theme.Muted, FontWeights.SemiBold);
             switchTitle.Margin = new Thickness(10, 2, 10, 4);
             _menuList.Children.Add(switchTitle);
@@ -1172,7 +1253,7 @@ namespace PetNook.UI
             for (int i = 0; i < quickIds.Length; i++)
             {
                 PetPack p = _session.Packs.Find(quickIds[i]);
-                bool active = string.Equals(_session.Settings.AssetPackId, p.Id, StringComparison.OrdinalIgnoreCase);
+                bool active = string.Equals(_session.ActivePackId, p.Id, StringComparison.OrdinalIgnoreCase);
                 string idCopy = p.Id;
                 _menuList.Children.Add(MenuRow(
                     p.Name + (active ? "  ✓" : ""),
@@ -1180,13 +1261,19 @@ namespace PetNook.UI
                     active ? Theme.Forest : Theme.AccentDeep,
                     delegate { _session.SelectPack(idCopy); }, true));
             }
+        }
 
-            string nextStyle = _session.NextStyle;
-            string styleRowText = "画风模式 · 切换到" + PetSession.StyleName(nextStyle);
-            _menuList.Children.Add(MenuRow(styleRowText, IconKind.Refresh, Theme.ForestMid, delegate
+        private void AddActionRows()
+        {
+            if (!_session.HasFixedStyle)
             {
-                _session.SetRenderStyle(nextStyle);
-            }, true));
+                string nextStyle = _session.NextStyle;
+                string styleRowText = "画风模式 · 切换到" + PetSession.StyleName(nextStyle);
+                _menuList.Children.Add(MenuRow(styleRowText, IconKind.Refresh, Theme.ForestMid, delegate
+                {
+                    _session.SetRenderStyle(nextStyle);
+                }, true));
+            }
 
             _menuList.Children.Add(Divider());
 

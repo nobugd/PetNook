@@ -24,6 +24,49 @@ namespace PetNook.Core
         private const double LongIdleDelaySeconds = 22.0;
 
         private readonly PackStore _packs;
+        private readonly PetSession _primary;
+        private readonly string _fixedPackId;
+        private readonly string _fixedRenderStyle;
+        public const int MaxSuperPartyPets = 200;
+        internal static readonly string[] Styles = { "puppet", "sprite", "vector" };
+        public string ActiveRenderStyle { get { return _fixedRenderStyle ?? Settings.RenderStyle; } }
+        internal bool HasFixedStyle { get { return _fixedRenderStyle != null; } }
+        internal bool InParty { get { return Settings.PartyMode || Settings.SuperPartyMode; } }
+        internal string PlacementKey { get { return PartyKey(ActivePackId, _fixedRenderStyle); } }
+
+        internal string PartyKey(string packId, string style)
+        {
+            if (style == null) return packId;
+            // 外部包 ID 允许冒号，优先保留其原有位置键，避免覆盖同名画风。
+            string key = packId + ":" + style;
+            while (string.Equals(Packs.Find(key).Id, key, StringComparison.OrdinalIgnoreCase)) key = ":" + key;
+            return key;
+        }
+        internal bool BuildingParty;
+        internal bool PauseGuestFrames { get { return IsGuest && _primary.BuildingParty; } }
+        internal double PartyScaleLimit = double.MaxValue;
+        internal double DisplayScale { get { return Math.Min(Settings.PetScale, PartyScaleLimit); } }
+        internal bool ManyGuests { get { return IsGuest && (Settings.SuperPartyMode || Packs.Packs.Count > 6); } }
+        public bool IsGuest { get { return _primary != null; } }
+        public string ActivePackId { get { return _fixedPackId ?? Settings.AssetPackId; } }
+        public string PetName
+        {
+            get
+            {
+                PetPack pack = CurrentPack;
+                return Settings.GetPetName(ActivePackId, string.IsNullOrWhiteSpace(pack.DefaultPetName) ? pack.Name : pack.DefaultPetName);
+            }
+        }
+
+        public SavedPetPlacement Placement
+        {
+            get
+            {
+                SavedPetPlacement pos;
+                Settings.PetPlacements.TryGetValue(PlacementKey, out pos);
+                return pos;
+            }
+        }
         private readonly PetStateData _state;
         private readonly Random _random;
         private readonly Stopwatch _clock;
@@ -90,18 +133,18 @@ namespace PetNook.Core
         public double Bond { get { return _state.Bond; } }
         public bool IsAsleep { get { return _action == PetAction.Sleep; } }
         public bool IsDocked { get { return EdgeSide != DockSide.None; } }
-        public bool IsPuppetStyle { get { return Settings.RenderStyle == "puppet"; } }
+        public bool IsPuppetStyle { get { return ActiveRenderStyle == "puppet"; } }
         public string NextStyle { get { return IsPuppetStyle ? "sprite" : IsVectorStyle ? "puppet" : "vector"; } }
         public static string StyleName(string key)
         {
             return key == "puppet" ? "灵动版" : key == "vector" ? "简笔版" : "绘本版";
         }
 
-        public bool IsVectorStyle { get { return string.Equals(Settings.RenderStyle, "vector", StringComparison.OrdinalIgnoreCase); } }
+        public bool IsVectorStyle { get { return string.Equals(ActiveRenderStyle, "vector", StringComparison.OrdinalIgnoreCase); } }
 
         public PetPack CurrentPack
         {
-            get { return _packs.Find(Settings.AssetPackId); }
+            get { return _packs.Find(ActivePackId); }
         }
 
         public PetCharacterKind CurrentKind
@@ -177,16 +220,40 @@ namespace PetNook.Core
 
         public event EventHandler Changed;
         public event EventHandler PacksChanged;
+        public event EventHandler PartyModeChanged;
+        public event Action<string, string, string> ShiftHandoverRequested;
+        internal bool HandoverRunning { get; set; }
+        private DateTime? _manualShiftEnd;
+
+        internal event Action<string> PackChanging;
+        internal event Action PackChanged;
         public event EventHandler<BubbleEventArgs> Bubble;
 
         public PetSession(PackStore packs, AppSettings settings, PetStateData state, bool applyOfflineDecay)
+            : this(packs, settings, state, applyOfflineDecay, null, null) { }
+
+        public PetSession(PetSession primary, string fixedPackId, string fixedRenderStyle = null)
+            : this(primary.Packs, primary.Settings, null, false, primary, fixedPackId)
         {
+            if (fixedRenderStyle != null) _fixedRenderStyle = AppSettings.NormalizeRenderStyle(fixedRenderStyle);
+        }
+
+        private PetSession(PackStore packs, AppSettings settings, PetStateData state, bool applyOfflineDecay,
+            PetSession primary, string fixedPackId)
+        {
+            _primary = primary;
+            _fixedPackId = fixedPackId;
             _packs = packs;
             Settings = settings ?? new AppSettings();
-            Settings.Normalize();
+            if (!IsGuest)
+            {
+                if (string.IsNullOrWhiteSpace(Settings.PetName)) Settings.PetName = packs.Find(Settings.AssetPackId).DefaultPetName;
+                Settings.Normalize();
+            }
             _state = state ?? new PetStateData();
             _random = new Random();
-            _clock = Stopwatch.StartNew();
+            // 客宠沿用主宠时间轴，交接渲染器时呼吸、眨眼等周期动作不会重置。
+            _clock = IsGuest ? primary._clock : Stopwatch.StartNew();
             _action = PetAction.Idle;
             Facing = 1;
             CursorDistance = 9999.0;
@@ -197,11 +264,7 @@ namespace PetNook.Core
                 ApplyOfflineDecay();
             }
 
-            PetPack resolved = _packs.Find(Settings.AssetPackId);
-            if (!string.Equals(resolved.Id, Settings.AssetPackId, StringComparison.OrdinalIgnoreCase))
-            {
-                Settings.AssetPackId = resolved.Id;
-            }
+            if (!IsGuest) ActivatePack(_packs.Find(Settings.AssetPackId));
 
             _lastTickAt = Now;
             SnapshotNotifiedValues();
@@ -249,6 +312,7 @@ namespace PetNook.Core
             if (dt < 0) dt = 0;
             if (dt > 5) dt = 5;
 
+            CheckShift(DateTime.Now);
             bool shouldNotify = false;
 
             if ((_action == PetAction.Pet || _action == PetAction.Eat || _action == PetAction.Play)
@@ -305,7 +369,7 @@ namespace PetNook.Core
             }
 
             _ticks++;
-            if (_ticks % 30 == 0)
+            if (!IsGuest && _ticks % 30 == 0)
             {
                 SaveAll();
             }
@@ -607,19 +671,24 @@ namespace PetNook.Core
 
         public void Greet()
         {
+            if (IsGuest)
+            {
+                Say(PetName + "来开派对啦！", 3.2);
+                return;
+            }
             switch (CurrentKind)
             {
                 case PetCharacterKind.ButterBear:
-                    Say("嗨！我是" + Settings.PetName + "，戴好皇冠来陪你啦~", 3.6);
+                    Say("嗨！我是" + PetName + "，戴好皇冠来陪你啦~", 3.6);
                     break;
                 case PetCharacterKind.Squidward:
-                    Say("哼，我是" + Settings.PetName + "。别指望我免费加班。", 3.6);
+                    Say("哼，我是" + PetName + "。别指望我免费加班。", 3.6);
                     break;
                 case PetCharacterKind.Capybara:
-                    Say("……我是" + Settings.PetName + "。情绪稳定，滑板待命。", 3.6);
+                    Say("……我是" + PetName + "。情绪稳定，滑板待命。", 3.6);
                     break;
                 default:
-                    Say("嗨，我是" + Settings.PetName + "。今天也一起发呆吧。", 3.6);
+                    Say("嗨，我是" + PetName + "。今天也一起发呆吧。", 3.6);
                     break;
             }
         }
@@ -851,18 +920,108 @@ namespace PetNook.Core
 
         public void SetPetName(string rawName)
         {
-            string sanitized = AppSettings.SanitizeName(rawName);
-            if (string.Equals(Settings.PetName, sanitized, StringComparison.Ordinal))
+            string sanitized = AppSettings.SanitizeName(string.IsNullOrWhiteSpace(rawName) ? CurrentPack.DefaultPetName : rawName);
+            if (string.Equals(PetName, sanitized, StringComparison.Ordinal))
             {
                 return;
             }
-            Settings.PetName = sanitized;
+            Settings.SetPetName(ActivePackId, sanitized);
             DataStore.SaveSettings(Settings);
             RaiseChanged();
         }
 
+        public void SetShiftScheduleEnabled(bool enabled)
+        {
+            if (IsGuest) { _primary.SetShiftScheduleEnabled(enabled); return; }
+            if (Settings.ShiftScheduleEnabled == enabled) return;
+            Settings.ShiftScheduleEnabled = enabled;
+            SaveShiftSchedule();
+        }
+
+        public void SetShiftStartMinutes(int morning, int noon, int afternoon)
+        {
+            if (IsGuest) { _primary.SetShiftStartMinutes(morning, noon, afternoon); return; }
+            Settings.MorningShiftStartMinutes = morning;
+            Settings.NoonShiftStartMinutes = noon;
+            Settings.AfternoonShiftStartMinutes = afternoon;
+            Settings.NormalizeShiftTimes();
+            SaveShiftSchedule();
+        }
+
+        private void SaveShiftSchedule()
+        {
+            // 新班表立即生效，原班次的手动选角不再阻止交班。
+            _manualShiftEnd = null;
+            SaveSettings();
+            RaiseChanged();
+            CheckShift(DateTime.Now);
+        }
+
+        private void CheckShift(DateTime now)
+        {
+            // 只由主宠发起交班，拖动时等用户放手再读取桌面锚点。
+            if (IsGuest || !Settings.ShiftScheduleEnabled || InParty || HandoverRunning
+                || Action == PetAction.Drag || _manualShiftEnd == PetShiftSchedule.ShiftEnd(now, Settings)) return;
+            string next = PetShiftSchedule.GetScheduledPackId(now, Settings);
+            if (next != ActivePackId && ShiftHandoverRequested != null)
+                ShiftHandoverRequested(ActivePackId, next, PetShiftSchedule.GetShiftLabel(now, Settings));
+        }
+
+        public void RequestDemoHandover()
+        {
+            if (IsGuest) { _primary.RequestDemoHandover(); return; }
+            if (HandoverRunning || Action == PetAction.Drag || ShiftHandoverRequested == null) return;
+            SetPartyModes(false, false);
+            if (Settings.ShiftScheduleEnabled) _manualShiftEnd = PetShiftSchedule.ShiftEnd(DateTime.Now, Settings);
+            ShiftHandoverRequested(ActivePackId, PetShiftSchedule.GetNextShiftPackId(ActivePackId), "演示交班");
+        }
+
+        // 演出不走普通互动的随机台词、体力消耗和亲密度奖励。
+        internal void PerformShift(PetAction action, int facing)
+        {
+            // 不让交班前的点击在接管客宠动作控制器时再次触发弹跳。
+            if (action == PetAction.Idle) _lastClickAt = 0;
+            Facing = facing;
+            LastInteractionAt = Now;
+            StartAction(action, action == PetAction.Pet ? 1.8 : 0);
+            RaiseChanged();
+        }
+
+        public int GetSuperPartyTotalCount()
+        {
+            return Math.Min(MaxSuperPartyPets, Packs.BuiltinCount * Styles.Length + Packs.ExternalCount);
+        }
+
+        public void SetPartyMode(bool enabled)
+        {
+            SetPartyModes(enabled, !enabled && Settings.SuperPartyMode);
+        }
+
+        public void SetSuperPartyMode(bool enabled)
+        {
+            SetPartyModes(!enabled && Settings.PartyMode, enabled);
+        }
+
+        internal void SetPartyModes(bool regular, bool super)
+        {
+            if (IsGuest) { _primary.SetPartyModes(regular, super); return; }
+            if (Settings.PartyMode == regular && Settings.SuperPartyMode == super) return;
+            // 一次通知完成模式切换，避免中间状态触发轮班或重复创建窗口。
+            Settings.PartyMode = regular;
+            Settings.SuperPartyMode = super;
+            if (PartyModeChanged != null) PartyModeChanged(this, EventArgs.Empty);
+            SaveSettings();
+            RaiseChanged();
+        }
+
+        public void SyncFromSharedSettings()
+        {
+            if (IsGuest) RaiseChanged();
+        }
+
         public void SetScale(double scale)
         {
+            if (IsGuest) { _primary.SetScale(scale); return; }
             if (double.IsNaN(scale) || double.IsInfinity(scale))
             {
                 return;
@@ -879,6 +1038,7 @@ namespace PetNook.Core
 
         public void SetAlwaysOnTop(bool value)
         {
+            if (IsGuest) { _primary.SetAlwaysOnTop(value); return; }
             if (Settings.AlwaysOnTop == value)
             {
                 return;
@@ -890,6 +1050,7 @@ namespace PetNook.Core
 
         public void SetWanderEnabled(bool value)
         {
+            if (IsGuest) { _primary.SetWanderEnabled(value); return; }
             if (Settings.WanderEnabled == value)
             {
                 return;
@@ -901,12 +1062,14 @@ namespace PetNook.Core
 
         public void SetRenderStyle(string style)
         {
+            if (IsGuest) { _primary.SetRenderStyle(style); return; }
             string normalized = AppSettings.NormalizeRenderStyle(style);
             if (string.Equals(Settings.RenderStyle, normalized, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
             Settings.RenderStyle = normalized;
+            if (Settings.SuperPartyMode && PartyModeChanged != null) PartyModeChanged(this, EventArgs.Empty);
             DataStore.SaveSettings(Settings);
             Say("已切换到" + StyleName(normalized) + "啦！", 2.4);
             RaiseChanged();
@@ -930,39 +1093,52 @@ namespace PetNook.Core
             return true;
         }
 
+        // 切换前按旧身份保存窗口，切换后才恢复新伙伴的名字和停靠点。
+        private void ActivatePack(PetPack pack)
+        {
+            if (PackChanging != null) PackChanging(pack.Id);
+            Settings.AssetPackId = pack.Id;
+            Settings.SetPetName(pack.Id, PetName);
+            Settings.SyncLegacyPosition();
+            if (PackChanged != null) PackChanged();
+        }
+
         public void SelectPack(string packId)
         {
+            if (IsGuest) { _primary.SelectPack(packId); return; }
+            SelectPack(packId, true);
+        }
+
+        internal void SelectPack(string packId, bool greet)
+        {
+            if (greet && Settings.ShiftScheduleEnabled && !InParty)
+                _manualShiftEnd = PetShiftSchedule.ShiftEnd(DateTime.Now, Settings);
             PetPack pack = _packs.Find(packId);
             if (string.Equals(Settings.AssetPackId, pack.Id, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            bool shouldSyncName = PetPack.IsDefaultCharacterName(Settings.PetName);
-            Settings.AssetPackId = pack.Id;
-            if (shouldSyncName && !string.IsNullOrWhiteSpace(pack.DefaultPetName))
-            {
-                Settings.PetName = AppSettings.SanitizeName(pack.DefaultPetName);
-            }
-
-            if (_action == PetAction.LongIdle)
+            ActivatePack(pack);
+            if (_action == PetAction.LongIdle || _action == PetAction.Walk)
             {
                 _action = PetAction.Idle;
             }
             LastInteractionAt = Now;
 
             DataStore.SaveSettings(Settings);
-            Greet();
+            if (greet) Greet();
             RaiseChanged();
         }
 
         public void RescanPacks()
         {
+            if (IsGuest) { _primary.RescanPacks(); return; }
             _packs.Rescan();
             PetPack resolved = _packs.Find(Settings.AssetPackId);
             if (!string.Equals(resolved.Id, Settings.AssetPackId, StringComparison.OrdinalIgnoreCase))
             {
-                Settings.AssetPackId = resolved.Id;
+                ActivatePack(resolved);
                 DataStore.SaveSettings(Settings);
                 Say("原来的素材包不见了，已切换回默认形象。", 3.0);
             }
@@ -990,25 +1166,24 @@ namespace PetNook.Core
 
         public void ForgetPosition()
         {
-            Settings.PetLeft = null;
-            Settings.PetTop = null;
-            Settings.DockEdge = null;
+            Settings.PetPlacements.Remove(PlacementKey);
+            if (!IsGuest) Settings.SyncLegacyPosition();
             SaveSettings();
         }
 
         public void RememberPosition(double left, double top)
         {
-            Settings.PetLeft = left;
-            Settings.PetTop = top;
-            SaveSettings();
+            RememberPosition(left, top, Placement == null ? null : Placement.DockEdge);
         }
 
-        public void RememberPosition(double left, double top, string dockEdge)
+        public void RememberPosition(double left, double top, string dockEdge, bool save = true)
         {
-            Settings.PetLeft = left;
-            Settings.PetTop = top;
-            Settings.DockEdge = AppSettings.NormalizeDockEdge(dockEdge);
-            SaveSettings();
+            Settings.PetPlacements[PlacementKey] = new SavedPetPlacement
+            {
+                Left = left, Top = top, DockEdge = AppSettings.NormalizeDockEdge(dockEdge)
+            };
+            if (!IsGuest) Settings.SyncLegacyPosition();
+            if (save) SaveSettings();
         }
 
         public void SaveSettings()
@@ -1018,6 +1193,7 @@ namespace PetNook.Core
 
         public void SaveAll()
         {
+            if (IsGuest) return;
             _state.SavedAtUnix = NowUnix();
             DataStore.SaveState(_state);
             DataStore.SaveSettings(Settings);
@@ -1026,6 +1202,7 @@ namespace PetNook.Core
         public void Shutdown()
         {
             StopClock();
+            if (!IsGuest) _clock.Stop();
             SaveAll();
         }
 

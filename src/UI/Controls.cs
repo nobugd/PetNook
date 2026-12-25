@@ -413,21 +413,35 @@ namespace PetNook.UI
             Children.Add(_button);
 
             _list = new StackPanel();
+            Border cardShadow = new Border();
+            cardShadow.Background = Theme.Surface;
+            cardShadow.CornerRadius = new CornerRadius(14);
+            cardShadow.Effect = Theme.Shadow(22, 6, 0.16);
+            cardShadow.IsHitTestVisible = false;
+
             _card = new Border();
             _card.Background = Theme.Surface;
             _card.BorderBrush = Theme.Line;
             _card.BorderThickness = new Thickness(1);
             _card.CornerRadius = new CornerRadius(14);
             _card.Padding = new Thickness(6);
-            _card.Effect = Theme.Shadow(22, 6, 0.16);
+            _card.SnapsToDevicePixels = true;
+            _card.UseLayoutRounding = true;
+            RenderOptions.SetClearTypeHint(_card, ClearTypeHint.Enabled);
+            TextOptions.SetTextFormattingMode(_card, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(_card, TextRenderingMode.ClearType);
             // 素材包较多时保留滚动入口，避免菜单底部超出屏幕。
             _card.Child = new ScrollViewer { Content = _list, MaxHeight = 265,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
+            Grid cardWrap = new Grid();
+            cardWrap.Children.Add(cardShadow);
+            cardWrap.Children.Add(_card);
+
             _host = new Border();
             _host.Background = Theme.Transparent;
             _host.Padding = new Thickness(8, 8, 8, 12);
-            _host.Child = _card;
+            _host.Child = cardWrap;
 
             _popup = new Popup();
             _popup.AllowsTransparency = true;
@@ -621,6 +635,13 @@ namespace PetNook.UI
             tail.IsHitTestVisible = false;
             Children.Add(tail);
 
+            Border pillShadow = new Border();
+            pillShadow.Background = Theme.Surface;
+            pillShadow.CornerRadius = new CornerRadius(18);
+            pillShadow.Margin = new Thickness(0, 0, 0, 5);
+            pillShadow.Effect = Theme.Shadow(16, 4, 0.11);
+            pillShadow.IsHitTestVisible = false;
+
             Border pill = new Border();
             pill.Background = Theme.Surface;
             pill.BorderBrush = Theme.Line;
@@ -629,7 +650,11 @@ namespace PetNook.UI
             pill.Padding = new Thickness(14, 8, 14, 8);
             pill.Margin = new Thickness(0, 0, 0, 5);
             pill.HorizontalAlignment = HorizontalAlignment.Center;
-            pill.Effect = Theme.Shadow(16, 4, 0.11);
+            pill.SnapsToDevicePixels = true;
+            pill.UseLayoutRounding = true;
+            RenderOptions.SetClearTypeHint(pill, ClearTypeHint.Enabled);
+            TextOptions.SetTextFormattingMode(pill, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(pill, TextRenderingMode.ClearType);
             _text = Theme.Text(string.Empty, 12.5, Theme.Ink);
             _text.TextWrapping = TextWrapping.Wrap;
             _text.TextAlignment = TextAlignment.Center;
@@ -637,7 +662,12 @@ namespace PetNook.UI
             _text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             _text.MaxWidth = 246;
             pill.Child = _text;
-            Children.Add(pill);
+
+            Grid pillWrap = new Grid();
+            pillWrap.HorizontalAlignment = HorizontalAlignment.Center;
+            pillWrap.Children.Add(pillShadow);
+            pillWrap.Children.Add(pill);
+            Children.Add(pillWrap);
 
             _timer = new DispatcherTimer();
             _timer.Tick += OnTimerTick;

@@ -27,7 +27,7 @@ namespace PetNook.UI
             SnapsToDevicePixels = false;
         }
 
-        // 头像与舞台共用角色色，经典款和外部包使用中性色。
+        // 头像与舞台共用角色色，外部包使用中性色。
         internal static Color Tint(PetCharacterKind kind)
         {
             switch (kind)
