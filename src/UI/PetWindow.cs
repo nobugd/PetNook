@@ -29,9 +29,9 @@ namespace PetNook.UI
 
         // 贴边躲藏与「探头」参数（DIP；统一以脚底/小爪基线对齐工作区边缘与任务栏顶边）
         private const double EdgeSnapDistance = 46.0;
-        private const double EdgeHideSink = 68.0;     // 隐藏时只露耳朵/皇冠/帽尖一点点
+        private const double EdgeHideSink = 76.0;     // 隐藏时只露耳朵/皇冠/帽尖一点点
         private const double EdgePeekSink = 4.0;      // 「探头」时两只小爪正好扒在任务栏/屏幕边缘上
-        private const double EdgeGrabLift = 10.0;     // 抓鼠标时再探出一点方便挥爪
+        private const double EdgeGrabSink = 54.0;     // 抓鼠标时只多探出上半身和伸出的爪子，脚不露出来
         private const double EdgeGap = 8.0;
         private const double EdgePeekDuration = 3.8;
         private const double EdgeRetreatGrace = 0.85;
@@ -656,7 +656,7 @@ namespace PetNook.UI
             double sink;
             if (mode == DockMode.Hidden) sink = EdgeHideSink * scale;
             else if (mode == DockMode.Peeking) sink = EdgePeekSink * scale;
-            else if (mode == DockMode.Grabbing) sink = -EdgeGrabLift * scale;
+            else if (mode == DockMode.Grabbing) sink = EdgeGrabSink * scale;
             else sink = -EdgeGap;
 
             double centerX = monitor.Left + monitor.Width / 2.0 - Width / 2.0;
