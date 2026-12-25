@@ -90,6 +90,13 @@ namespace PetNook.Core
         public double Bond { get { return _state.Bond; } }
         public bool IsAsleep { get { return _action == PetAction.Sleep; } }
         public bool IsDocked { get { return EdgeSide != DockSide.None; } }
+        public bool IsPuppetStyle { get { return Settings.RenderStyle == "puppet"; } }
+        public string NextStyle { get { return IsPuppetStyle ? "sprite" : IsVectorStyle ? "puppet" : "vector"; } }
+        public static string StyleName(string key)
+        {
+            return key == "puppet" ? "灵动版" : key == "vector" ? "简笔版" : "绘本版";
+        }
+
         public bool IsVectorStyle { get { return string.Equals(Settings.RenderStyle, "vector", StringComparison.OrdinalIgnoreCase); } }
 
         public PetPack CurrentPack
@@ -437,7 +444,7 @@ namespace PetNook.Core
                     _state.Mood = Clamp(_state.Mood + 6, 0, 100);
                     _state.Bond = Clamp(_state.Bond + 2, 0, 100);
                     StartAction(PetAction.Pet, _clickCombo >= 3 ? 2.4 : 1.9);
-                    Say(_clickCombo >= 3 ? PickComboClickLine() : PickClickLine(), 2.6);
+                    Say(_clickCombo >= 3 ? PickComboClickLine() : PickClickLine(), IsPuppetStyle ? ActionDuration : 2.6);
                     break;
 
                 case PetAction.Eat:
@@ -901,7 +908,7 @@ namespace PetNook.Core
             }
             Settings.RenderStyle = normalized;
             DataStore.SaveSettings(Settings);
-            Say(normalized == "vector" ? "切换成灵动矢量版啦，试试晃动鼠标！" : "切换成原画精灵版啦，更还原原图哦~", 2.4);
+            Say("已切换到" + StyleName(normalized) + "啦！", 2.4);
             RaiseChanged();
         }
 

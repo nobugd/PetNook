@@ -28,8 +28,7 @@ namespace PetNook.UI
 
         private static readonly double[] ScaleOptions = new double[] { 0.85, 1.0, 1.18 };
         private static readonly string[] ScaleLabels = new string[] { "小巧", "标准", "大只" };
-        private static readonly string[] StyleKeys = new string[] { "sprite", "vector" };
-        private static readonly string[] StyleLabels = new string[] { "原画精灵", "灵动矢量" };
+        private static readonly string[] StyleKeys = new string[] { "puppet", "sprite", "vector" };
 
         private static readonly Brush NavHoverBrush = Theme.B(228, 228, 222);
         private static readonly Brush NavPressedBrush = Theme.Divider;
@@ -145,7 +144,13 @@ namespace PetNook.UI
                 string ico = DataPaths.IconPath;
                 if (File.Exists(ico))
                 {
-                    Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(ico, UriKind.Absolute));
+                    var decoder = new System.Windows.Media.Imaging.IconBitmapDecoder(new Uri(ico, UriKind.Absolute),
+                        System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    // WPF 可能先返回托盘小图，侧栏使用最大尺寸避免高分屏放大模糊。
+                    foreach (var iconFrame in decoder.Frames)
+                    {
+                        if (Icon == null || iconFrame.Width > Icon.Width) Icon = iconFrame;
+                    }
                 }
             }
             catch
@@ -347,7 +352,8 @@ namespace PetNook.UI
             brand.Margin = new Thickness(4, 0, 4, 0);
             brand.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             brand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            BrandMark mark = new BrandMark();
+            FrameworkElement mark = Icon == null ? (FrameworkElement)new BrandMark()
+                : new Image { Source = Icon, Width = 42, Height = 42, IsHitTestVisible = false };
             mark.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(mark, 0);
             brand.Children.Add(mark);
@@ -357,7 +363,7 @@ namespace PetNook.UI
             brandText.Children.Add(Theme.Text("PetNook", 12, Theme.InkSoft, FontWeights.SemiBold));
             Grid.SetColumn(brandText, 1);
             brand.Children.Add(brandText);
-            Border version = Capsule(Theme.Text("v2.0", 10, Theme.InkSoft), Theme.SurfaceAlt);
+            Border version = Capsule(Theme.Text("v1.1.0", 10, Theme.InkSoft), Theme.SurfaceAlt);
             version.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(version, 1);
             brand.Children.Add(version);
@@ -879,7 +885,7 @@ namespace PetNook.UI
             return page;
         }
 
-        private static FrameworkElement Portrait(PetPack pack)
+        internal static FrameworkElement Portrait(PetPack pack)
         {
             // 外部包没有内置肖像时使用名字首字，不把外部 ID 拼入内置资源路径。
             var bitmap = pack.IsBuiltin ? SpritePetRenderer.LoadPortrait(pack.Id) : null;
@@ -1035,7 +1041,7 @@ namespace PetNook.UI
             styleRow.Margin = new Thickness(0, 7, 0, 0);
             styleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
             styleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            TextBlock styleLabel = Theme.Text("表现风格", 12, Theme.InkSoft);
+            TextBlock styleLabel = Theme.Text("画风模式", 12, Theme.InkSoft);
             styleLabel.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(styleLabel, 0);
             styleRow.Children.Add(styleLabel);
@@ -1045,25 +1051,23 @@ namespace PetNook.UI
             styleSegment.CornerRadius = new CornerRadius(11);
             styleSegment.Padding = new Thickness(3);
             Grid styleGrid = new Grid();
-            styleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            styleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            _styleCards = new ClickCard[2];
-            _styleTexts = new TextBlock[2];
-            for (int i = 0; i < 2; i++)
+            _styleCards = new ClickCard[StyleKeys.Length];
+            _styleTexts = new TextBlock[StyleKeys.Length];
+            for (int i = 0; i < StyleKeys.Length; i++)
             {
+                styleGrid.ColumnDefinitions.Add(new ColumnDefinition());
                 ClickCard chip = new ClickCard();
                 chip.Height = 27;
                 chip.CornerRadius = new CornerRadius(8);
                 chip.BorderThickness = new Thickness(1);
                 chip.BorderBrush = Brushes.Transparent;
                 chip.Padding = new Thickness(2);
-                TextBlock label = Theme.Text(StyleLabels[i], 11.3, Theme.InkSoft);
+                TextBlock label = Theme.Text(PetSession.StyleName(StyleKeys[i]), 11.3, Theme.InkSoft);
                 label.HorizontalAlignment = HorizontalAlignment.Center;
                 label.VerticalAlignment = VerticalAlignment.Center;
                 chip.Child = label;
                 string styleKey = StyleKeys[i];
-                chip.ToolTip = i == 0 ? "原画质感透明精灵，还原原图画风与精致睡姿" : "实时矢量骨骼，支持眼球追踪与实时伸长触手/爪子";
+                chip.ToolTip = i == 0 ? "表情与肢体独立联动，互动最丰富" : i == 1 ? "手绘原画质感，造型柔和精致" : "轻快简笔风格，线条利落";
                 chip.Click += delegate { _session.SetRenderStyle(styleKey); };
                 Grid.SetColumn(chip, i);
                 styleGrid.Children.Add(chip);
@@ -1539,7 +1543,7 @@ namespace PetNook.UI
                     _sizeTexts[i].FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
                 }
 
-                int selectedStyle = _session.IsVectorStyle ? 1 : 0;
+                int selectedStyle = Array.IndexOf(StyleKeys, _session.Settings.RenderStyle);
                 for (int i = 0; i < _styleCards.Length; i++)
                 {
                     bool selected = i == selectedStyle;
@@ -1557,7 +1561,7 @@ namespace PetNook.UI
                 _wanderToggle.SetChecked(_session.Settings.WanderEnabled, false);
 
                 _previewName.Text = name;
-                _previewMeta.Text = SizeLabel(_session.Settings.PetScale) + " · " + pack.Name + " · " + (_session.IsVectorStyle ? "灵动矢量" : "原画精灵");
+                _previewMeta.Text = SizeLabel(_session.Settings.PetScale) + " · " + pack.Name + " · " + PetSession.StyleName(_session.Settings.RenderStyle);
                 _previewMeta.ToolTip = pack.Name;
             }
             finally

@@ -97,7 +97,7 @@ namespace PetNook.Core
             WanderEnabled = true;
             LaunchAtStartup = false;
             AssetPackId = PetPack.ButterBearId;
-            RenderStyle = "sprite";
+            RenderStyle = "puppet";
             PetLeft = null;
             PetTop = null;
             DockEdge = null;
@@ -125,7 +125,8 @@ namespace PetNook.Core
             {
                 return "vector";
             }
-            return "sprite";
+            return style != null && string.Equals(style.Trim(), "sprite", StringComparison.OrdinalIgnoreCase)
+                ? "sprite" : "puppet";
         }
 
         public static string NormalizeDockEdge(string edge)

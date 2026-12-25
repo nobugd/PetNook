@@ -266,7 +266,7 @@ namespace PetNook.UI
             }
         }
 
-        private static void DrawSkateboard(DrawingContext dc, double wheelSpin)
+        internal static void DrawSkateboard(DrawingContext dc, double wheelSpin)
         {
             DrawWheel(dc, -48, -10.5, wheelSpin);
             DrawWheel(dc, 38, -10.5, wheelSpin);
@@ -288,7 +288,7 @@ namespace PetNook.UI
             dc.DrawEllipse(WheelHubBrush, null, new Point(cx, cy), 3.6, 3.6);
         }
 
-        private static void DrawSpeedLines(DrawingContext dc, double t, double alpha, double flip, double bodyY)
+        internal static void DrawSpeedLines(DrawingContext dc, double t, double alpha, double flip, double bodyY)
         {
             dc.PushOpacity(alpha);
             double dir = -flip;

@@ -242,21 +242,7 @@ namespace PetNook.UI
             }
             if (s < 0 && joy > 0.005)
             {
-                dc.PushOpacity(joy);
-                dc.PushTransform(new RotateTransform(18 + wave * (17 + 12 * combo)));
-                dc.PushTransform(new TranslateTransform(0, -12));
-                for (int i = 3; i >= 0; i--)
-                {
-                    dc.PushTransform(new TranslateTransform(i, 3 * i));
-                    dc.DrawGeometry(Cash, Fine, Bill);
-                    dc.Pop();
-                }
-                dc.DrawRectangle(null, Print, new Rect(-19, -9, 38, 16));
-                dc.DrawRectangle(Theme.Gold, Fine, new Rect(-8, -13, 16, 33));
-                dc.DrawGeometry(null, Fine, Dollar);
-                dc.Pop();
-                dc.Pop();
-                dc.Pop();
+                DrawCashStack(dc, joy, wave, combo);
             }
             if (s > 0 && p.EatBlend > 0.005)
             {
@@ -305,7 +291,26 @@ namespace PetNook.UI
             dc.Pop();
         }
 
-        private static void DrawMoney(DrawingContext dc, PetPose p, double joy)
+        internal static void DrawCashStack(DrawingContext dc, double joy, double wave, double combo)
+        {
+            dc.PushOpacity(joy);
+            dc.PushTransform(new RotateTransform(18 + wave * (17 + 12 * combo)));
+            dc.PushTransform(new TranslateTransform(0, -12));
+            for (int i = 3; i >= 0; i--)
+            {
+                dc.PushTransform(new TranslateTransform(i, 3 * i));
+                dc.DrawGeometry(Cash, Fine, Bill);
+                dc.Pop();
+            }
+            dc.DrawRectangle(null, Print, new Rect(-19, -9, 38, 16));
+            dc.DrawRectangle(Theme.Gold, Fine, new Rect(-8, -13, 16, 33));
+            dc.DrawGeometry(null, Fine, Dollar);
+            dc.Pop();
+            dc.Pop();
+            dc.Pop();
+        }
+
+        internal static void DrawMoney(DrawingContext dc, PetPose p, double joy)
         {
             bool combo = p.ComboEnergy > 0.25;
             int count = combo || p.PlayBlend > 0.2 ? 8 : 4;

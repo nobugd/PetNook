@@ -63,9 +63,16 @@ namespace PetNook.UI
         public double GrabSwipePhase;
         public double GrabSwipeIntensity;
 
+        // 拆件坐标不继承整体缩放。EdgeLine 是工作区边界在脚底坐标系中的实时高度。
+        public double HeadTilt, HeadOffsetX, HeadOffsetY, SecondaryLag, PropTilt;
+        public double LeftHandPlant, RightHandPlant, ActiveGrabSide;
+        public double LeftHandX, LeftHandY, RightHandX, RightHandY;
+        public double EdgeLine, EdgeEmerge, GripBlend;
+
         // 行走与滑板轮子相位
         public double WalkPhase;
         public double WheelSpin;
+        public double Ollie, TrickAngle;
 
         // 情绪与场景标识
         public bool LowMood;
@@ -89,6 +96,9 @@ namespace PetNook.UI
         private double _blinkNextAt;
         private double _blinkTimer;
         private double _peekScanSeed;
+        private double _vx, _vy, _turn, _lag, _prop;
+        private int _hand = 1;
+        private double _trickProgress = 1;
 
         public PetPose Pose { get { return _pose; } }
 
@@ -133,6 +143,9 @@ namespace PetNook.UI
             if (session.LastClickAt > _lastClickSeen + 0.001)
             {
                 _lastClickSeen = session.LastClickAt;
+                // 连点不会打断已起跳的翻转，按实际帧间隔完整转一圈再落地。
+                if (session.ClickCombo >= 3 && _trickProgress >= 1 && edgeSide == DockSide.None)
+                    _trickProgress = 0;
                 double strength = session.ClickCombo >= 3 ? 1.35 : 1.0;
                 _springVelY -= 210.0 * strength;
                 _springSquashVel += 7.5 * strength;
@@ -225,14 +238,15 @@ namespace PetNook.UI
             // 实时眼睛追踪与自然眨眼
             double targetLookX = 0.0;
             double targetLookY = 0.0;
-            if (!isPreview && session.CursorTracked && session.CursorDistance < 320.0 && _pose.SleepBlend < 0.5)
+            if (!isPreview && session.CursorTracked && session.CursorDistance < 320.0 && _pose.SleepBlend < 0.5
+                && !(session.IsPuppetStyle && edgeMode == DockMode.Peeking && session.CursorDistance > 195))
             {
                 double dx = session.CursorStageX;
-                double dy = session.CursorStageY - (-110.0);
+                double dy = session.CursorStageY + (session.IsPuppetStyle ? 133 : 110);
                 double len = Math.Sqrt(dx * dx + dy * dy);
                 if (len > 1.0)
                 {
-                    double factor = Math.Min(1.0, len / 135.0);
+                    double factor = Math.Min(1.0, len / (session.IsPuppetStyle && edgeMode == DockMode.Grabbing ? 24 : 135));
                     targetLookX = Clamp((dx / len) * factor, -1.0, 1.0);
                     targetLookY = Clamp((dy / len) * factor, -1.0, 1.0);
                 }
@@ -438,7 +452,71 @@ namespace PetNook.UI
             _pose.SquashY = Damp(_pose.SquashY, Clamp(targetSy, 0.78, 1.22), 16.0, dt);
             _pose.AirHeight = Damp(_pose.AirHeight, targetAir, 14.0, dt);
 
+            if (session.IsPuppetStyle) StepPuppet(_pose, session, dt);
             return _pose;
+        }
+
+        // 临界阻尼的解析解。即使隐藏时降低刷新频率，也不依赖固定步长或临时对象。
+        private static void Follow(ref double x, ref double v, double goal, double speed, double dt)
+        {
+            double delta = x - goal;
+            double c = v + speed * delta;
+            double decay = Math.Exp(-speed * dt);
+            x = goal + (delta + c * dt) * decay;
+            v = (v - speed * c * dt) * decay;
+        }
+
+        private void StepPuppet(PetPose p, PetSession session, double dt)
+        {
+            _trickProgress = Math.Min(1, _trickProgress + dt / 0.72);
+            p.TrickAngle = 360 * _trickProgress * _trickProgress * (3 - 2 * _trickProgress);
+            double hop = Math.Sin(Math.PI * Math.Min(1, p.ActionElapsed / 0.72));
+            p.Ollie = Math.Max(Math.Sin(Math.PI * _trickProgress), hop * Math.Max(p.PlayBlend, p.PetBlend));
+            bool grab = p.EdgeMode == DockMode.Grabbing;
+            bool grip = grab || p.EdgeMode == DockMode.Peeking || p.EdgeMode == DockMode.Hidden;
+            p.GripBlend = Damp(p.GripBlend, grip ? 1 : 0, 16, dt);
+            double look = p.EyeLookX;
+            Follow(ref p.HeadOffsetX, ref _vx, look * (5 + 7 * p.EdgeGrabBlend), 16, dt);
+            Follow(ref p.HeadOffsetY, ref _vy, p.Breath * 2 + p.EyeLookY * 3 - 3 * p.EdgeGrabBlend, 14, dt);
+            Follow(ref p.HeadTilt, ref _turn, 7 * look + 2 * Math.Sin(p.Time * 1.7), 12, dt);
+            Follow(ref p.SecondaryLag, ref _lag, -_vx * 0.11 - _turn * 0.14 + 3 * Math.Sin(p.Time * 3), 9, dt);
+            Follow(ref p.PropTilt, ref _prop, p.SecondaryLag - p.BodyTilt + p.ClickPulse * 19, 10, dt);
+
+            // 中线留出死区防抖。交接时必须先落回原手，再允许另一只手离开边缘。
+            int requested = session.CursorStageX < -5 ? -1 : session.CursorStageX > 5 ? 1 : _hand;
+            if (requested != _hand && Math.Abs(p.ActiveGrabSide) < 0.01)
+            {
+                _hand = requested;
+                p.ActiveGrabSide = 0;
+            }
+            double lift = grab && requested == _hand ? Clamp(session.EdgeGrabIntensity / 0.45, 0, 1) : 0;
+            p.ActiveGrabSide = Damp(p.ActiveGrabSide, _hand * lift, 21, dt);
+            if (lift == 0 && Math.Abs(p.ActiveGrabSide) < 0.01) p.ActiveGrabSide = 0;
+            p.LeftHandPlant = p.GripBlend * (1 + Math.Min(0, p.ActiveGrabSide));
+            p.RightHandPlant = p.GripBlend * (1 - Math.Max(0, p.ActiveGrabSide));
+            SetEdgeLine(p.EdgeLine, session.CurrentKind);
+        }
+
+        // 窗口和动画的刷新率可能不同，任一方更新都按最新裁剪线重新求解，不再对锚点做二次阻尼。
+        internal void SetEdgeLine(double edgeLine, PetCharacterKind kind)
+        {
+            PetPose p = _pose;
+            p.EdgeLine = edgeLine;
+            p.EdgeEmerge = Clamp((edgeLine + PetWindow.EdgeHideSink) /
+                (PetWindow.EdgeHideSink - PetWindow.EdgeGrabSink), 0, 1);
+            double width = kind == PetCharacterKind.Squidward ? 43 : 52;
+            width += 12 * Math.Max(0, 1 - p.EdgeEmerge * 2);
+            double line = p.EdgeLine + 4 - 8 * Math.Min(1, p.EdgeEmerge * 2);
+            double x = Clamp(p.GrabTargetX + 6 * Math.Cos(p.GrabSwipePhase), -133, 133);
+            double y = Clamp(p.GrabTargetY + 9 * Math.Sin(p.GrabSwipePhase), -226, line - 16);
+            Hand(-width, line, x, y, Math.Max(0, -p.ActiveGrabSide), out p.LeftHandX, out p.LeftHandY);
+            Hand(width, line, x, y, Math.Max(0, p.ActiveGrabSide), out p.RightHandX, out p.RightHandY);
+        }
+
+        private static void Hand(double start, double line, double x, double y, double lift, out double hx, out double hy)
+        {
+            hx = start + (x - start) * lift;
+            hy = line + (y - line) * lift - 13 * Math.Sin(Math.PI * lift);
         }
 
         private static void StepSpring(ref double value, ref double velocity, double stiffness, double damping, double dt)

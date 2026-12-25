@@ -29,9 +29,9 @@ namespace PetNook.UI
 
         // 贴边躲藏与「探头」参数（DIP；统一以脚底/小爪基线对齐工作区边缘与任务栏顶边）
         private const double EdgeSnapDistance = 46.0;
-        private const double EdgeHideSink = 76.0;     // 隐藏时只露耳朵/皇冠/帽尖一点点
-        private const double EdgePeekSink = 4.0;      // 「探头」时两只小爪正好扒在任务栏/屏幕边缘上
-        private const double EdgeGrabSink = 54.0;     // 抓鼠标时只多探出上半身和伸出的爪子，脚不露出来
+        internal const double EdgeHideSink = 165.0;     // 隐藏时只露耳朵/皇冠/帽尖一点点
+        private const double EdgePeekSink = 101.0;      // 「探头」时两只小爪正好扒在任务栏/屏幕边缘上
+        internal const double EdgeGrabSink = 67.0;     // 抓鼠标时只多探出上半身和伸出的爪子，脚不露出来
         private const double EdgeGap = 8.0;
         private const double EdgePeekDuration = 3.8;
         private const double EdgeRetreatGrace = 0.85;
@@ -478,6 +478,7 @@ namespace PetNook.UI
                 DockSide orient = _petView.EdgeOrientation;
                 if (orient == DockSide.Top)
                 {
+                    rx = -cx;
                     ry = -cy;
                 }
                 else if (orient == DockSide.Left)
@@ -759,12 +760,13 @@ namespace PetNook.UI
             double y0 = Math.Max(0.0, _edgeMonitor.Top - Top);
             double x1 = Math.Min(Width, _edgeMonitor.Right - Left);
             double y1 = Math.Min(Height, _edgeMonitor.Bottom - Top);
-            // 给「探头」时扒在边缘上的小爪和章鱼哥垂鼻留出立体搭边余量；隐藏时严丝合缝藏在任务栏/边线后方
-            double overhang = _edgeMode == DockMode.Peeking ? 12.0 : (_edgeMode == DockMode.Grabbing ? 8.0 : 2.0);
-            if (_edge == DockSide.Bottom) y1 = Math.Min(Height, y1 + overhang);
-            else if (_edge == DockSide.Top) y0 = Math.Max(0.0, y0 - overhang);
-            else if (_edge == DockSide.Left) x0 = Math.Max(0.0, x0 - overhang);
-            else if (_edge == DockSide.Right) x1 = Math.Min(Width, x1 + overhang);
+            // 窗口仍在滑动时，以实际裁剪线反算舞台坐标，手指不会跟着头部漂移。
+            double scale = Math.Min(Width, Height) / PetView.DesignStage * _session.Settings.PetScale;
+            double normal = _edge == DockSide.Bottom ? y1 - Height / 2 :
+                _edge == DockSide.Top ? Height / 2 - y0 :
+                _edge == DockSide.Left ? Width / 2 - x0 : x1 - Width / 2;
+            double line = (normal - Height / 2 + Math.Max(26, Height * 0.11)) / scale;
+            _petView.Motion.SetEdgeLine(line, _session.CurrentKind);
 
             if (x1 > x0 && y1 > y0)
             {
@@ -915,7 +917,8 @@ namespace PetNook.UI
                 }
                 if (now >= _edgeLastActiveAt + EdgeRetreatGrace)
                 {
-                    SetEdgeMode(DockMode.Hidden, 0.0);
+                    SetEdgeMode(DockMode.Peeking, 0.0);
+                    _edgePeekUntil = now + 1.2;
                 }
                 else
                 {
@@ -1175,15 +1178,15 @@ namespace PetNook.UI
                     p.Name + (active ? "  ✓" : ""),
                     active ? IconKind.Check : IconKind.Sparkle,
                     active ? Theme.Forest : Theme.AccentDeep,
-                    delegate { _session.SelectPack(idCopy); }));
+                    delegate { _session.SelectPack(idCopy); }, true));
             }
 
-            string nextStyle = _session.IsVectorStyle ? "sprite" : "vector";
-            string styleRowText = _session.IsVectorStyle ? "切换为：原画精灵版" : "切换为：灵动矢量版";
+            string nextStyle = _session.NextStyle;
+            string styleRowText = "画风模式 · 切换到" + PetSession.StyleName(nextStyle);
             _menuList.Children.Add(MenuRow(styleRowText, IconKind.Refresh, Theme.ForestMid, delegate
             {
                 _session.SetRenderStyle(nextStyle);
-            }));
+            }, true));
 
             _menuList.Children.Add(Divider());
 
@@ -1232,7 +1235,7 @@ namespace PetNook.UI
             }));
         }
 
-        private static Border Divider()
+        internal static Border Divider()
         {
             Border divider = new Border();
             divider.Height = 1;
@@ -1241,9 +1244,23 @@ namespace PetNook.UI
             return divider;
         }
 
-        private ClickCard MenuRow(string text, IconKind icon, Brush iconBrush, Action onClick)
+        private ClickCard MenuRow(string text, IconKind icon, Brush iconBrush, Action onClick, bool keepOpen = false)
+        {
+            ClickCard row = CreateMenuRow(text, icon, iconBrush, false);
+            row.Click += delegate
+            {
+                if (!keepOpen) _menuPopup.IsOpen = false;
+                onClick();
+                // 保留弹窗锚点，只刷新伙伴勾选、标题和下一档画风。
+                if (keepOpen && _menuPopup.IsOpen) BuildMenu();
+            };
+            return row;
+        }
+
+        internal static ClickCard CreateMenuRow(string text, IconKind icon, Brush iconBrush, bool primary)
         {
             ClickCard row = new ClickCard();
+            row.EnablePressFeedback();
             row.CornerRadius = new CornerRadius(10);
             row.Padding = new Thickness(9, 6, 10, 6);
             row.Margin = new Thickness(0, 0, 0, 1);
@@ -1257,17 +1274,21 @@ namespace PetNook.UI
             iconView.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(iconView, 0);
             grid.Children.Add(iconView);
-            TextBlock label = Theme.Text(text, 12.2, Theme.Ink);
+            TextBlock label = Theme.Text(text, 12.2, Theme.Ink, primary ? FontWeights.Bold : FontWeights.Normal);
             label.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(label, 1);
             grid.Children.Add(label);
             row.Child = grid;
-            row.Click += delegate
-            {
-                _menuPopup.IsOpen = false;
-                onClick();
-            };
             return row;
+        }
+
+        internal static void UpdateMenuRow(ClickCard row, string label, IconKind kind, Brush color)
+        {
+            Grid content = (Grid)row.Child;
+            IconView icon = (IconView)content.Children[0];
+            icon.Kind = kind;
+            icon.Foreground = color;
+            ((TextBlock)content.Children[1]).Text = label;
         }
 
         private void RaiseOpenDashboard()

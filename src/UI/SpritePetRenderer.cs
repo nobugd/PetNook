@@ -62,7 +62,7 @@ namespace PetNook.UI
             return null;
         }
 
-        private static Dictionary<string, BitmapSource> GetSprites(string packId)
+        internal static Dictionary<string, BitmapSource> GetSprites(string packId)
         {
             lock (CacheGate)
             {
@@ -307,16 +307,16 @@ namespace PetNook.UI
             if (prevBmp != null && ease < 0.99)
             {
                 dc.PushOpacity(1.0 - ease);
-                dc.DrawImage(prevBmp, destRect);
+                dc.DrawImage(prevBmp, FrameBounds(_previousKey, destRect));
                 dc.Pop();
 
                 dc.PushOpacity(ease);
-                dc.DrawImage(activeBmp, destRect);
+                dc.DrawImage(activeBmp, FrameBounds(_activeKey, destRect));
                 dc.Pop();
             }
             else
             {
-                dc.DrawImage(activeBmp, destRect);
+                dc.DrawImage(activeBmp, FrameBounds(_activeKey, destRect));
             }
 
             if (flipHorizontal)
@@ -330,6 +330,14 @@ namespace PetNook.UI
 
             // 4. 动态氛围特效层（让精灵拥有活灵活现的交互生命力）
             DrawDynamicOverlays(dc, pose, flipHorizontal, grabAngleDeg, drawX + lungeX, drawY + lungeY);
+        }
+
+        private Rect FrameBounds(string key, Rect rect)
+        {
+            // 探头原画自带大片顶部透明区，按各自的爪尖基线对齐新的统一裁剪深度。
+            if (key == "edge_peek")
+                rect.Y -= _kind == PetCharacterKind.Squidward ? 62 : 87;
+            return rect;
         }
 
         private string SelectPoseKey(PetPose pose)
@@ -484,7 +492,7 @@ namespace PetNook.UI
             dc.Pop();
         }
 
-        private static void DrawMusicalNotes(DrawingContext dc, double t, double intensity, double originX, double originY)
+        internal static void DrawMusicalNotes(DrawingContext dc, double t, double intensity, double originX, double originY)
         {
             dc.PushOpacity(ArtHelper.Clamp(intensity, 0, 1));
             for (int i = 0; i < 3; i++)

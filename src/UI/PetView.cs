@@ -19,6 +19,7 @@ namespace PetNook.UI
         private readonly PetSession _session;
         private readonly bool _isPreview;
         private readonly PetMotionController _motion;
+        private readonly PuppetPetRenderer _puppet = new PuppetPetRenderer();
         private readonly IPetCharacterRenderer _butterBearSprite;
         private readonly IPetCharacterRenderer _squidwardSprite;
         private readonly IPetCharacterRenderer _capybaraSprite;
@@ -28,6 +29,9 @@ namespace PetNook.UI
 
         private bool _hooked;
         private DockSide _edgeOrientation;
+        private DockSide _lastOrientation;
+        private readonly MatrixTransform _stage = new MatrixTransform();
+        private readonly RectangleGeometry _clip = new RectangleGeometry();
         private Rect? _edgeClipRect;
         private long _lastRenderTicks;
 
@@ -40,6 +44,7 @@ namespace PetNook.UI
                 if (_edgeOrientation != value)
                 {
                     _edgeOrientation = value;
+                    if (value != DockSide.None) _lastOrientation = value;
                     InvalidateVisual();
                 }
             }
@@ -198,30 +203,22 @@ namespace PetNook.UI
             PetPack pack = _session.CurrentPack;
 
             bool hasClip = _edgeClipRect.HasValue && _edgeClipRect.Value.Width > 0 && _edgeClipRect.Value.Height > 0;
+            if (_edgeClipRect.HasValue && !hasClip) return;
             if (hasClip)
             {
-                dc.PushClip(new RectangleGeometry(_edgeClipRect.Value));
+                _clip.Rect = _edgeClipRect.Value;
+                dc.PushClip(_clip);
             }
 
-            bool hasEdgeTransform = false;
-            if (_edgeOrientation == DockSide.Top)
-            {
-                dc.PushTransform(new ScaleTransform(1, -1, w / 2.0, h / 2.0));
-                hasEdgeTransform = true;
-            }
-            else if (_edgeOrientation == DockSide.Left)
-            {
-                dc.PushTransform(new RotateTransform(90.0, w / 2.0, h / 2.0));
-                hasEdgeTransform = true;
-            }
-            else if (_edgeOrientation == DockSide.Right)
-            {
-                dc.PushTransform(new RotateTransform(-90.0, w / 2.0, h / 2.0));
-                hasEdgeTransform = true;
-            }
-
-            dc.PushTransform(new TranslateTransform(w / 2.0, groundY));
-            dc.PushTransform(new ScaleTransform(scale, scale));
+            // 入边与拖离时沿同一角度平滑旋转，避免顶边直接翻面。顶边的鼠标逆变换也同时反转 X。
+            double angle = _lastOrientation == DockSide.Top ? 180 : _lastOrientation == DockSide.Left ? 90 :
+                _lastOrientation == DockSide.Right ? -90 : 0;
+            Matrix stage = Matrix.Identity;
+            stage.Scale(scale, scale);
+            stage.Translate(w / 2, groundY);
+            stage.RotateAt(angle * pose.EdgeBlend, w / 2, h / 2);
+            _stage.Matrix = stage;
+            dc.PushTransform(_stage);
 
             IPetCharacterRenderer renderer = ResolveRenderer(pack);
             if (renderer != null)
@@ -258,11 +255,6 @@ namespace PetNook.UI
             }
 
             dc.Pop();
-            dc.Pop();
-            if (hasEdgeTransform)
-            {
-                dc.Pop();
-            }
             if (hasClip)
             {
                 dc.Pop();
@@ -275,6 +267,12 @@ namespace PetNook.UI
             if (pack == null)
             {
                 return useVector ? _butterBearVector : _butterBearSprite;
+            }
+            if (_session.IsPuppetStyle && (pack.CharacterKind == PetCharacterKind.ButterBear ||
+                pack.CharacterKind == PetCharacterKind.Squidward || pack.CharacterKind == PetCharacterKind.Capybara))
+            {
+                _puppet.Select(pack);
+                return _puppet;
             }
             switch (pack.CharacterKind)
             {

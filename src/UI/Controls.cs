@@ -18,6 +18,27 @@ namespace PetNook.UI
         private Brush _pressed;
         private bool _isDown;
         private bool _hovering;
+        private ScaleTransform _pressScale;
+
+        // 仅菜单按钮启用，避免覆盖其他页面已有的布局变换。
+        internal void EnablePressFeedback()
+        {
+            _pressScale = new ScaleTransform();
+            RenderTransformOrigin = new Point(0.5, 0.5);
+            RenderTransform = _pressScale;
+        }
+
+        private void SetPressed(bool down)
+        {
+            if (_pressScale == null) return;
+            var release = down ? null : new DoubleAnimation(1, TimeSpan.FromMilliseconds(120))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            _pressScale.BeginAnimation(ScaleTransform.ScaleXProperty, release);
+            _pressScale.BeginAnimation(ScaleTransform.ScaleYProperty, release);
+            if (down) _pressScale.ScaleX = _pressScale.ScaleY = 0.975;
+        }
 
         public event EventHandler Click;
 
@@ -78,6 +99,7 @@ namespace PetNook.UI
         {
             base.OnMouseLeave(e);
             _hovering = false;
+            if (_isDown) SetPressed(false);
             RefreshBackground();
         }
 
@@ -89,6 +111,7 @@ namespace PetNook.UI
                 return;
             }
             _isDown = true;
+            SetPressed(true);
             Focus();
             CaptureMouse();
             RefreshBackground();
@@ -103,6 +126,7 @@ namespace PetNook.UI
                 return;
             }
             _isDown = false;
+            SetPressed(false);
             if (IsMouseCaptured)
             {
                 ReleaseMouseCapture();
@@ -119,6 +143,7 @@ namespace PetNook.UI
         protected override void OnLostMouseCapture(MouseEventArgs e)
         {
             base.OnLostMouseCapture(e);
+            if (_isDown) SetPressed(false);
             _isDown = false;
             RefreshBackground();
         }
@@ -139,6 +164,8 @@ namespace PetNook.UI
 
         private void Activate()
         {
+            if (_pressScale != null)
+                BeginAnimation(OpacityProperty, new DoubleAnimation(0.72, 1, TimeSpan.FromMilliseconds(140)) { FillBehavior = FillBehavior.Stop });
             EventHandler handler = Click;
             if (handler != null)
             {
@@ -326,6 +353,9 @@ namespace PetNook.UI
         private List<DropdownItem> _items;
         private string _selectedId;
         private DateTime _popupClosedAt;
+
+        internal bool IsPopupOpen { get { return _popup.IsOpen; } }
+        internal void ClosePopup() { _popup.IsOpen = false; }
 
         public double UiScale { get; set; }
         public event EventHandler SelectionChanged;
