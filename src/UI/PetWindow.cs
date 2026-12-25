@@ -27,14 +27,12 @@ namespace PetNook.UI
         private const uint SwpNoActivate = 0x0010;
         private const uint SwpShowWindow = 0x0040;
 
-        // 贴边躲藏与探头参数（DIP；随缩放自适应）
-        private const double EdgeSnapDistance = 44.0;
-        private const double EdgeSliver = 26.0;
-        private const double EdgePeekVisible = 114.0;
-        private const double EdgeGrabVisible = 148.0;
-        private const double EdgePeekCenterOffset = 34.0;
-        private const double EdgeGrabCenterOffset = 66.0;
-        private const double EdgeGap = 10.0;
+        // 贴边躲藏与「探头」参数（DIP；统一以脚底/小爪基线对齐工作区边缘与任务栏顶边）
+        private const double EdgeSnapDistance = 46.0;
+        private const double EdgeHideSink = 68.0;     // 隐藏时只露耳朵/皇冠/帽尖一点点
+        private const double EdgePeekSink = 4.0;      // 「探头」时两只小爪正好扒在任务栏/屏幕边缘上
+        private const double EdgeGrabLift = 10.0;     // 抓鼠标时再探出一点方便挥爪
+        private const double EdgeGap = 8.0;
         private const double EdgePeekDuration = 3.8;
         private const double EdgeRetreatGrace = 0.85;
 
@@ -472,18 +470,34 @@ namespace PetNook.UI
                     return false;
                 }
 
-                // 宠物中心在窗口中的近似位置（视觉中心）
-                double petCenterWinX = Width * 0.5;
-                double petCenterWinY = _petView.FlipVertical
-                    ? (Height - (groundY - 96.0 * scale))
-                    : (groundY - 96.0 * scale);
-                double ddx = localX - petCenterWinX;
-                double ddy = localY - petCenterWinY;
+                // 将窗口坐标通过贴边旋转的逆变换映射到宠物自身舞台坐标，确保四条边都能精准看鼠标/抓鼠标
+                double cx = localX - Width * 0.5;
+                double cy = localY - Height * 0.5;
+                double rx = cx;
+                double ry = cy;
+                DockSide orient = _petView.EdgeOrientation;
+                if (orient == DockSide.Top)
+                {
+                    ry = -cy;
+                }
+                else if (orient == DockSide.Left)
+                {
+                    rx = cy;
+                    ry = -cx;
+                }
+                else if (orient == DockSide.Right)
+                {
+                    rx = -cy;
+                    ry = cx;
+                }
+
+                double localPetCenterY = groundY - Height * 0.5 - 88.0 * scale;
+                double ddx = rx;
+                double ddy = ry - localPetCenterY;
                 distDip = Math.Sqrt(ddx * ddx + ddy * ddy);
 
-                double renderY = _petView.FlipVertical ? (Height - localY) : localY;
-                stageX = (localX - Width * 0.5) / scale;
-                stageY = (renderY - groundY) / scale;
+                stageX = rx / scale;
+                stageY = (ry + Height * 0.5 - groundY) / scale;
                 return true;
             }
             catch
@@ -550,6 +564,7 @@ namespace PetNook.UI
             _edgeNearUnlockAt = now + 1.1;
         }
 
+        /// <summary>获取当前显示器工作区边界（DIP，底边正好落在 Windows 任务栏顶边，实现扒在任务栏上）。</summary>
         private Rect GetCurrentMonitorBoundsDip()
         {
             try
@@ -568,8 +583,9 @@ namespace PetNook.UI
                             if (source != null && source.CompositionTarget != null)
                             {
                                 Matrix transform = source.CompositionTarget.TransformFromDevice;
-                                Point topLeft = transform.Transform(new Point(info.rcMonitor.Left, info.rcMonitor.Top));
-                                Point bottomRight = transform.Transform(new Point(info.rcMonitor.Right, info.rcMonitor.Bottom));
+                                // 使用 rcWork（排除任务栏），这样底边贴边会精准扒在任务栏顶边上
+                                Point topLeft = transform.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
+                                Point bottomRight = transform.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
                                 double width = bottomRight.X - topLeft.X;
                                 double height = bottomRight.Y - topLeft.Y;
                                 if (width > 200 && height > 200)
@@ -583,9 +599,9 @@ namespace PetNook.UI
             }
             catch (Exception ex)
             {
-                AppLog.Write("读取显示器边界失败，已退回虚拟屏幕范围。", ex);
+                AppLog.Write("读取显示器工作区边界失败，已退回系统工作区。", ex);
             }
-            return VirtualBounds();
+            return SystemParameters.WorkArea;
         }
 
         private void GetPetExtents(out double scale, out double petLeft, out double petRight, out double petTop, out double petBottom)
@@ -634,11 +650,14 @@ namespace PetNook.UI
             double scale, petLeft, petRight, petTop, petBottom;
             GetPetExtents(out scale, out petLeft, out petRight, out petTop, out petBottom);
 
-            double sliver = EdgeSliver * scale;
-            double peekVisible = EdgePeekVisible * scale;
-            double grabVisible = EdgeGrabVisible * scale;
-            double peekCut = Width / 2.0 - EdgePeekCenterOffset * scale;
-            double grabCut = Width / 2.0 - EdgeGrabCenterOffset * scale;
+            double groundY = Height - Math.Max(26.0, Height * 0.11);
+            double d = groundY - Height * 0.5; // 窗口中心到宠物小爪/脚底基线的距离
+
+            double sink;
+            if (mode == DockMode.Hidden) sink = EdgeHideSink * scale;
+            else if (mode == DockMode.Peeking) sink = EdgePeekSink * scale;
+            else if (mode == DockMode.Grabbing) sink = -EdgeGrabLift * scale;
+            else sink = -EdgeGap;
 
             double centerX = monitor.Left + monitor.Width / 2.0 - Width / 2.0;
             double centerY = monitor.Top + monitor.Height / 2.0 - Height / 2.0;
@@ -650,88 +669,28 @@ namespace PetNook.UI
 
             switch (side)
             {
-                case DockSide.Left:
-                    targetTop = ClampRange(Top, minTop, maxTop, centerY);
-                    if (mode == DockMode.Hidden)
-                    {
-                        targetLeft = monitor.Left - (petRight - sliver);
-                    }
-                    else if (mode == DockMode.Peeking)
-                    {
-                        targetLeft = monitor.Left - peekCut;
-                    }
-                    else if (mode == DockMode.Grabbing)
-                    {
-                        targetLeft = monitor.Left - grabCut;
-                    }
-                    else
-                    {
-                        targetLeft = minLeft;
-                    }
-                    break;
-
-                case DockSide.Right:
-                    targetTop = ClampRange(Top, minTop, maxTop, centerY);
-                    if (mode == DockMode.Hidden)
-                    {
-                        targetLeft = monitor.Right - Width + (Width - petLeft - sliver);
-                    }
-                    else if (mode == DockMode.Peeking)
-                    {
-                        targetLeft = monitor.Right - Width + peekCut;
-                    }
-                    else if (mode == DockMode.Grabbing)
-                    {
-                        targetLeft = monitor.Right - Width + grabCut;
-                    }
-                    else
-                    {
-                        targetLeft = maxLeft;
-                    }
+                case DockSide.Bottom:
+                    // 扒在任务栏顶边（monitor.Bottom = rcWork.Bottom）：小爪基线对齐任务栏边缘
+                    targetLeft = ClampRange(Left, minLeft, maxLeft, centerX);
+                    targetTop = monitor.Bottom - groundY + sink;
                     break;
 
                 case DockSide.Top:
+                    // 倒挂扒在屏幕顶边：翻转后的基线位于 Height - groundY
                     targetLeft = ClampRange(Left, minLeft, maxLeft, centerX);
-                    {
-                        double flipTop = Height - petBottom;
-                        double flipBottom = Height - petTop;
-                        if (mode == DockMode.Hidden)
-                        {
-                            targetTop = monitor.Top - (flipBottom - sliver);
-                        }
-                        else if (mode == DockMode.Peeking)
-                        {
-                            targetTop = monitor.Top - (flipBottom - peekVisible);
-                        }
-                        else if (mode == DockMode.Grabbing)
-                        {
-                            targetTop = monitor.Top - (flipBottom - grabVisible);
-                        }
-                        else
-                        {
-                            targetTop = monitor.Top - flipTop + EdgeGap;
-                        }
-                    }
+                    targetTop = monitor.Top - (Height - groundY) - sink;
                     break;
 
-                case DockSide.Bottom:
-                    targetLeft = ClampRange(Left, minLeft, maxLeft, centerX);
-                    if (mode == DockMode.Hidden)
-                    {
-                        targetTop = monitor.Bottom - petTop - sliver;
-                    }
-                    else if (mode == DockMode.Peeking)
-                    {
-                        targetTop = monitor.Bottom - petTop - peekVisible;
-                    }
-                    else if (mode == DockMode.Grabbing)
-                    {
-                        targetTop = monitor.Bottom - petTop - grabVisible;
-                    }
-                    else
-                    {
-                        targetTop = monitor.Bottom - petBottom - EdgeGap;
-                    }
+                case DockSide.Left:
+                    // 顺时针 90° 趴在左边缘：基线位于 Width/2 - d，脑袋朝右探出
+                    targetTop = ClampRange(Top, minTop, maxTop, centerY);
+                    targetLeft = monitor.Left - (Width * 0.5 - d) - sink;
+                    break;
+
+                case DockSide.Right:
+                    // 逆时针 90° 趴在右边缘：基线位于 Width/2 + d，脑袋朝左探出
+                    targetTop = ClampRange(Top, minTop, maxTop, centerY);
+                    targetLeft = monitor.Right - (Width * 0.5 + d) + sink;
                     break;
             }
         }
@@ -749,7 +708,7 @@ namespace PetNook.UI
             _edgeMode = DockMode.None;
             _walking = false;
             _pendingBubbleText = null;
-            _petView.FlipVertical = side == DockSide.Top;
+            _petView.EdgeOrientation = side;
 
             SetEdgeMode(DockMode.Hidden, 0.0);
             if (!animateInitial)
@@ -757,6 +716,7 @@ namespace PetNook.UI
                 Left = _edgeTargetLeft;
                 Top = _edgeTargetTop;
             }
+            UpdateEdgeClip();
 
             double now = _session.Now;
             // 刚贴边躲好，约 2 秒后先探一次头打个招呼，随后按 5~8.5 秒自然周期冒头
@@ -777,9 +737,43 @@ namespace PetNook.UI
             _edgeActionEndAt = 0;
             if (_petView != null)
             {
-                _petView.FlipVertical = false;
+                _petView.EdgeOrientation = DockSide.None;
+                _petView.EdgeClipRect = null;
             }
             _session.UpdateEdgeContext(DockSide.None, DockMode.None, 0.0);
+        }
+
+        private void UpdateEdgeClip()
+        {
+            if (_petView == null)
+            {
+                return;
+            }
+            if (_edge == DockSide.None || _edgeMonitor.IsEmpty)
+            {
+                _petView.EdgeClipRect = null;
+                return;
+            }
+            // 将工作区边界（尤其是底边任务栏顶边）换算为窗口局部裁剪框，让身体自然藏在任务栏/屏幕边缘后方
+            double x0 = Math.Max(0.0, _edgeMonitor.Left - Left);
+            double y0 = Math.Max(0.0, _edgeMonitor.Top - Top);
+            double x1 = Math.Min(Width, _edgeMonitor.Right - Left);
+            double y1 = Math.Min(Height, _edgeMonitor.Bottom - Top);
+            // 给「探头」时扒在边缘上的小爪和章鱼哥垂鼻留出立体搭边余量；隐藏时严丝合缝藏在任务栏/边线后方
+            double overhang = _edgeMode == DockMode.Peeking ? 12.0 : (_edgeMode == DockMode.Grabbing ? 8.0 : 2.0);
+            if (_edge == DockSide.Bottom) y1 = Math.Min(Height, y1 + overhang);
+            else if (_edge == DockSide.Top) y0 = Math.Max(0.0, y0 - overhang);
+            else if (_edge == DockSide.Left) x0 = Math.Max(0.0, x0 - overhang);
+            else if (_edge == DockSide.Right) x1 = Math.Min(Width, x1 + overhang);
+
+            if (x1 > x0 && y1 > y0)
+            {
+                _petView.EdgeClipRect = new Rect(x0, y0, x1 - x0, y1 - y0);
+            }
+            else
+            {
+                _petView.EdgeClipRect = new Rect(0, 0, 0, 0);
+            }
         }
 
         private void SetEdgeMode(DockMode mode, double grabIntensity)
@@ -848,6 +842,7 @@ namespace PetNook.UI
             {
                 Top = _edgeTargetTop;
             }
+            UpdateEdgeClip();
 
             if (_menuPopup.IsOpen)
             {

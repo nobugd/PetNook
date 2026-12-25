@@ -84,7 +84,7 @@ namespace PetNook.UI
                     }
                 }
 
-                string[] keys = new string[] { "idle", "long_idle", "approach", "pet", "eat", "sleep", "walk", "edge_grab" };
+                string[] keys = new string[] { "idle", "long_idle", "approach", "pet", "eat", "sleep", "walk", "edge_peek", "edge_grab" };
                 if (Directory.Exists(dir))
                 {
                     for (int i = 0; i < keys.Length; i++)
@@ -235,19 +235,15 @@ namespace PetNook.UI
                 sx -= snore * 0.014 * pose.SleepBlend;
             }
 
-            // 贴边抓鼠标动态扑伸 + 实时瞄准光标方向
+            // 贴边抓鼠标动态扑伸 + 实时瞄准光标方向（窗口已在 PetView 中按四条边旋转好法向，局部空间统一朝上/朝前）
             bool flipHorizontal = false;
-            if (pose.EdgeSide == DockSide.Right)
+            if (pose.EdgeSide != DockSide.None && pose.EdgeMode == DockMode.Grabbing)
             {
-                flipHorizontal = true; // 贴右边时向左伸爪
+                flipHorizontal = pose.GrabTargetX < -12.0;
             }
-            else if (pose.EdgeSide == DockSide.Left)
+            else if (pose.EdgeSide != DockSide.None && (pose.EdgeMode == DockMode.Hidden || pose.EdgeMode == DockMode.Peeking))
             {
-                flipHorizontal = false; // 贴左边时向右伸爪
-            }
-            else if (pose.EdgeSide == DockSide.Bottom || pose.EdgeSide == DockSide.Top)
-            {
-                flipHorizontal = pose.GrabTargetX < -10.0;
+                flipHorizontal = false;
             }
             else if (pose.WalkBlend > 0.25)
             {
@@ -342,6 +338,10 @@ namespace PetNook.UI
             {
                 return "edge_grab";
             }
+            if (pose.EdgeSide != DockSide.None && (pose.EdgeMode == DockMode.Hidden || pose.EdgeMode == DockMode.Peeking))
+            {
+                return "edge_peek";
+            }
             if (pose.SleepBlend > 0.35 || pose.Action == PetAction.Sleep)
             {
                 return "sleep";
@@ -365,10 +365,6 @@ namespace PetNook.UI
             if (pose.WalkBlend > 0.30 || pose.Action == PetAction.Walk)
             {
                 return "walk";
-            }
-            if (pose.EdgeMode == DockMode.Peeking || pose.EdgePeekBlend > 0.35)
-            {
-                return "approach";
             }
             if (pose.ApproachBlend > 0.32)
             {

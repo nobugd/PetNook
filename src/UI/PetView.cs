@@ -27,20 +27,45 @@ namespace PetNook.UI
         private readonly IPetCharacterRenderer _capybaraVector;
 
         private bool _hooked;
-        private bool _flipVertical;
+        private DockSide _edgeOrientation;
+        private Rect? _edgeClipRect;
         private long _lastRenderTicks;
 
-        /// <summary>贴在上边缘时上下翻转绘制，让脑袋和爪子朝下探出来。</summary>
-        public bool FlipVertical
+        /// <summary>贴在任意一条边时的朝向（Bottom 正立、Top 倒挂、Left 顺时针 90° 趴左边、Right 逆时针 90° 趴右边）。</summary>
+        public DockSide EdgeOrientation
         {
-            get { return _flipVertical; }
+            get { return _edgeOrientation; }
             set
             {
-                if (_flipVertical != value)
+                if (_edgeOrientation != value)
                 {
-                    _flipVertical = value;
+                    _edgeOrientation = value;
                     InvalidateVisual();
                 }
+            }
+        }
+
+        /// <summary>贴边或扒任务栏时的边缘裁剪框（窗口局部 DIP 坐标），确保躲藏部分真正藏在任务栏/屏幕边后方。</summary>
+        public Rect? EdgeClipRect
+        {
+            get { return _edgeClipRect; }
+            set
+            {
+                if (_edgeClipRect != value)
+                {
+                    _edgeClipRect = value;
+                    InvalidateVisual();
+                }
+            }
+        }
+
+        /// <summary>兼容旧属性：贴在上边缘时上下翻转绘制。</summary>
+        public bool FlipVertical
+        {
+            get { return _edgeOrientation == DockSide.Top; }
+            set
+            {
+                EdgeOrientation = value ? DockSide.Top : DockSide.None;
             }
         }
 
@@ -172,9 +197,27 @@ namespace PetNook.UI
             double scale = Math.Min(w, h) / DesignStage * _session.Settings.PetScale;
             PetPack pack = _session.CurrentPack;
 
-            if (_flipVertical)
+            bool hasClip = _edgeClipRect.HasValue && _edgeClipRect.Value.Width > 0 && _edgeClipRect.Value.Height > 0;
+            if (hasClip)
+            {
+                dc.PushClip(new RectangleGeometry(_edgeClipRect.Value));
+            }
+
+            bool hasEdgeTransform = false;
+            if (_edgeOrientation == DockSide.Top)
             {
                 dc.PushTransform(new ScaleTransform(1, -1, w / 2.0, h / 2.0));
+                hasEdgeTransform = true;
+            }
+            else if (_edgeOrientation == DockSide.Left)
+            {
+                dc.PushTransform(new RotateTransform(90.0, w / 2.0, h / 2.0));
+                hasEdgeTransform = true;
+            }
+            else if (_edgeOrientation == DockSide.Right)
+            {
+                dc.PushTransform(new RotateTransform(-90.0, w / 2.0, h / 2.0));
+                hasEdgeTransform = true;
             }
 
             dc.PushTransform(new TranslateTransform(w / 2.0, groundY));
@@ -187,8 +230,7 @@ namespace PetNook.UI
                 {
                     double hl, ht, hr, hb;
                     renderer.GetHitBounds(pose, out hl, out ht, out hr, out hb);
-                    // 给点击和贴边抓握留一圈轻度缓冲，同时窗口其余透明边缘完全穿透
-                    double pad = pose.EdgeBlend > 0.3 ? 16.0 : 10.0;
+                    double pad = pose.EdgeBlend > 0.3 ? 18.0 : 10.0;
                     dc.DrawRoundedRectangle(
                         Brushes.Transparent,
                         null,
@@ -217,7 +259,11 @@ namespace PetNook.UI
 
             dc.Pop();
             dc.Pop();
-            if (_flipVertical)
+            if (hasEdgeTransform)
+            {
+                dc.Pop();
+            }
+            if (hasClip)
             {
                 dc.Pop();
             }
