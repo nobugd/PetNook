@@ -396,7 +396,7 @@ namespace PetNook.UI
             onlineRow.Children.Add(_online);
             statusStack.Children.Add(onlineRow);
 
-            ClickCard backToDesktop = BuildFlatButton("收起回到桌面", IconKind.ArrowRight,
+            ClickCard backToDesktop = BuildFlatButton("收起小窝", IconKind.ArrowRight,
                 Theme.White, Theme.Ink, Theme.ForestHover, Theme.ForestDeep,
                 12, FontWeights.SemiBold, true, HideToTray);
             backToDesktop.Height = 38;
